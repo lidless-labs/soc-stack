@@ -1,3 +1,5 @@
+# UNMAINTAINED EXAMPLE: the deploy scripts do not use this file.
+# Image tags below are illustrative and are not maintained artifact pins.
 # S³ Stack - Docker Compose
 # Spins up the full SOC platform for development/demo
 #

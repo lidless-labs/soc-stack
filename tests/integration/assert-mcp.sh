@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # tests/integration/assert-mcp.sh <result-json>
 # Verifies the MCP endpoints recorded in result JSON (seven defaults or opt-in set).
-# Checks deployed status, non-empty endpoint URLs/tokens, and HTTP responses.
+# Checks deployed status, non-empty endpoint URLs/tokens, and that each endpoint
+# rejects missing or wrong bearer tokens (401) and serves SSE with the right one (200).
 
 set -euo pipefail
 
@@ -33,31 +34,41 @@ empty_entries="$(jq -r '
 [[ -z "${empty_entries}" ]] || fail "mcp_endpoints with empty url or token: ${empty_entries}"
 log "all ${endpoint_count} mcp_endpoints have non-empty url and token"
 
-# Check 3: each recorded endpoint responds
+# Check 3: each recorded endpoint requires its bearer token and serves SSE with it
 # Give mcp-proxy up to 60s to bind the selected ports (it takes 5-15s per server
-# on first start; on a fresh deploy the assertion can run before they're ready)
+# on first start; on a fresh deploy the assertion can run before they're ready).
+# SSE stays open, so curl can time out after receiving the status line.
+http_code() {
+  local code
+  code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "$@" 2>/dev/null || true)"
+  printf '%s' "${code:-000}"
+}
 log "waiting up to 60s for MCP SSE ports to come online"
 all_up_after=""
+last_problem=""
 for grace in 0 5 10 15 20 30 45 60; do
   all_up=1
-  while IFS= read -r endpoint; do
-    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "${endpoint}" 2>/dev/null || echo 000)"
-    if [[ "${code}" == "000" ]] || (( code >= 500 )); then
+  while IFS=$'\t' read -r endpoint token; do
+    anon="$(http_code "${endpoint}")"
+    wrong="$(http_code -H "Authorization: Bearer wrong-${token}" "${endpoint}")"
+    good="$(http_code -H "Authorization: Bearer ${token}" "${endpoint}")"
+    if [[ "${anon}" != "401" || "${wrong}" != "401" || "${good}" != "200" ]]; then
       all_up=0
+      last_problem="${endpoint}: no token=${anon}, wrong token=${wrong}, valid token=${good}"
       break
     fi
-  done < <(jq -r '.components[] | select(.name == "mcp") | .mcp_endpoints[].url' "${RESULT}")
+  done < <(jq -r '.components[] | select(.name == "mcp") | .mcp_endpoints[] | [.url, .token] | @tsv' "${RESULT}")
   if [[ "${all_up}" -eq 1 ]]; then
     all_up_after="${grace}"
     break
   fi
-  sleep $(( grace == 0 ? 5 : 5 ))
+  sleep 5
 done
 
 if [[ -n "${all_up_after}" ]]; then
-  log "all ${endpoint_count} MCP SSE endpoints responding after ${all_up_after}s grace"
+  log "all ${endpoint_count} MCP SSE endpoints enforce their bearer token after ${all_up_after}s grace"
 else
-  fail "not all ${endpoint_count} MCP SSE endpoints responded within 60s grace"
+  fail "MCP SSE endpoints did not enforce bearer auth within 60s grace (expected 401/401/200): ${last_problem}"
 fi
 
 log "PASS"
