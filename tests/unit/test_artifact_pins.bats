@@ -104,6 +104,7 @@ PIP
       -e "s|/opt/mcp-proxy|${PIN_PROXY_ROOT}|g" \
       -e "s|/usr/local/bin/mcp-proxy|${BATS_TEST_TMPDIR}/mcp-proxy|g" \
       "${REPO_ROOT}/scripts/components/mcp/deploy.sh" > "${BATS_TEST_TMPDIR}/deploy.sh"
+  cp "${REPO_ROOT}/scripts/components/mcp/servers.lib.sh" "${BATS_TEST_TMPDIR}/servers.lib.sh"
 }
 
 @test "tampered proxy wheel is rejected before pip install" {
@@ -212,17 +213,29 @@ PROXY
   done
 }
 
-@test "SSE assertion accepts only HTTP 200 including a streaming timeout" {
+@test "SSE assertion requires 401 without a valid bearer token and 200 with it" {
   local fixture="${BATS_TEST_TMPDIR}/result.json"
   jq -n '{components:[{name:"mcp",status:"deployed",host_ip:"192.0.2.10",mcp_endpoints:[range(3001;3010)|{name:(tostring),url:("http://192.0.2.10:"+tostring+"/sse"),token:"fixture"}]}]}' > "${fixture}"
-  curl() { printf '%s' "${PIN_HTTP_CODE}"; return "${PIN_CURL_EXIT}"; }
+  # Mock curl: report PIN_ANON for no Authorization header, PIN_WRONG for a wrong
+  # token and PIN_GOOD for the recorded token. A 200 mimics SSE's streaming timeout.
+  curl() {
+    local code="${PIN_ANON}" arg
+    for arg in "$@"; do
+      case "${arg}" in
+        "Authorization: Bearer fixture") code="${PIN_GOOD}" ;;
+        "Authorization: Bearer "*) code="${PIN_WRONG}" ;;
+      esac
+    done
+    printf '%s' "${code}"
+    [[ "${code}" != 200 ]] || return 28
+  }
   sleep() { :; }
   export -f curl sleep
-  local code
-  for code in 200 421 404 500 000; do
-    export PIN_HTTP_CODE="${code}" PIN_CURL_EXIT=0
-    [[ "${code}" != 200 ]] || export PIN_CURL_EXIT=28
+  local case anon wrong good
+  for case in "401 401 200 pass" "200 200 200 fail" "200 401 200 fail" "401 200 200 fail" "401 401 421 fail" "401 401 500 fail" "000 000 000 fail"; do
+    read -r anon wrong good expect <<< "${case}"
+    export PIN_ANON="${anon}" PIN_WRONG="${wrong}" PIN_GOOD="${good}"
     run command bash "${REPO_ROOT}/tests/integration/assert-mcp.sh" "${fixture}"
-    if [[ "${code}" == 200 ]]; then assert_success; else assert_failure; fi
+    if [[ "${expect}" == pass ]]; then assert_success; else assert_failure; fi
   done
 }

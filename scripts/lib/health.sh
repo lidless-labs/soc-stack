@@ -219,7 +219,7 @@ health_probe_component() {
       else
         remote_verify="/tmp/soc-stack-health-${component}-verify.sh"
         if lxc_push_script "${vmid}" "${verify_local}" "${remote_verify}" \
-          && pct exec "${vmid}" -- bash "${remote_verify}"; then
+          && pct exec "${vmid}" -- bash "${remote_verify}" "${SOC_STATE_DIR}"; then
           verify_status="pass"
           verify_detail="verify.sh exited 0"
           # Integration soft-failures are degraded, not healthy-wash

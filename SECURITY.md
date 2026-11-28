@@ -19,7 +19,7 @@ It is built for homelabs, training labs, and internal SOC replication. It is **n
 - **Secrets on disk are root-only.** Generated credentials live in `/var/lib/soc-stack/secrets/` (dir `0700`, files `0600`, written under `umask 0077`). State files and the emitted JSON are `0600`.
 - **Result JSON is redacted by default.** `/root/soc-stack.json` replaces passwords/tokens/keys with `REDACTED` and lists secret file paths instead. `--include-secrets-json` opts into raw values for automation that needs them.
 - **MCP servers bind to 127.0.0.1 by default.** The SSE endpoints carry bearer tokens with admin-level reach into every component. `--mcp-bind-host 0.0.0.0` exposes them; only do that on a network where you trust every host. `/root/mcp-clients.json` contains the bearer tokens and is written `0600`.
-- **MCP server code is pinned.** The 9 MCP server repos are cloned at pinned commit SHAs, so upstream changes (or a compromised repo) cannot silently alter what gets deployed.
+- **MCP server code is pinned.** The seven default MCP server repos (plus Rapid7 and Sophos when opted in) are cloned at pinned commit SHAs, so upstream changes (or a compromised repo) cannot silently alter what gets deployed.
 - **Services run with systemd hardening** (`NoNewPrivileges`, `PrivateTmp`, `ProtectHome`, kernel protections) where the workload allows it.
 
 ## What is deliberately accepted

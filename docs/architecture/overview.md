@@ -208,7 +208,7 @@ Cloud-managed endpoint protection platform. Provides antivirus, EDR, and respons
 | sensor-01 | 4 | 8 GB | 200 GB | Zeek + Suricata (network tap) |
 | thehive | 4 | 8 GB | 50 GB | TheHive + Cortex + Cassandra + ES |
 | misp | 2 | 4 GB | 50 GB | MISP + MySQL + Redis |
-| mcp-gateway | 2 | 4 GB | 20 GB | All 9 MCP servers (Node.js) |
+| mcp-gateway | 2 | 4 GB | 20 GB | 7 default MCP servers (Node.js); 2 archived opt-in |
 | **Total** | **16** | **32 GB** | **420 GB** | |
 
 For smaller deployments, TheHive and MISP can share a single VM. The MCP gateway is lightweight and can run on any existing host.
@@ -263,7 +263,7 @@ For smaller deployments, TheHive and MISP can share a single VM. The MCP gateway
 
 ## MCP Server Architecture
 
-All nine servers follow the same internal pattern:
+The seven default servers (SSE ports 3001-3007) and two archived opt-in servers (Rapid7 on 3008, Sophos on 3009; enable with `SOC_MCP_EXTRA_SERVERS=1`) follow the same internal pattern:
 
 ```
 <tool>-mcp/
