@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# content-guard: allow infrastructure/root-path file
 # ------------------------------------------------------------------------------
 # S³ Stack Installer
 # Proxmox VE Community Install Script

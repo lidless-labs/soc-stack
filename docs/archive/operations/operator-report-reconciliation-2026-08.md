@@ -1,3 +1,4 @@
+<!-- content-guard: allow pii/home-path file -->
 # Operator report reconciliation (August 2026)
 
 - **Closes:** [#18 — review and close the stale June operator report](https://github.com/lidless-labs/soc-stack/issues/18)

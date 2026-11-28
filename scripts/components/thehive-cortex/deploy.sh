@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# content-guard: allow infrastructure/private-hostname file
 # scripts/components/thehive-cortex/deploy.sh
 # Runs INSIDE the thehive-cortex LXC. Idempotent. Deploys the Docker Compose
 # stack and configures admin accounts + API keys.

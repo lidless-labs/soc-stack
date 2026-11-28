@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# content-guard: allow infrastructure/root-path file
 # scripts/components/wazuh/deploy.sh
 # Runs INSIDE the Wazuh LXC. Idempotent. Installs Wazuh single-node.
 #

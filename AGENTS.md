@@ -1,3 +1,4 @@
+<!-- content-guard: allow infrastructure/root-path file -->
 # Repository Guidance
 
 ## Definition of Done
