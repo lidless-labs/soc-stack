@@ -1,3 +1,4 @@
+<!-- content-guard: allow infrastructure/root-path file -->
 <p align="center">
   <img src="docs/assets/soc-stack-social-preview.jpg" alt="soc-stack banner" width="900">
 </p>

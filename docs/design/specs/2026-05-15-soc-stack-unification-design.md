@@ -1,3 +1,5 @@
+<!-- content-guard: allow infrastructure/private-hostname file -->
+<!-- content-guard: allow infrastructure/root-path file -->
 # SOC Stack Unification Design
 
 **Date:** 2026-05-15

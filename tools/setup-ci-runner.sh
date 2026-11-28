@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# content-guard: allow infrastructure/root-path file
+# content-guard: allow pii/home-path file
 # tools/setup-ci-runner.sh
 # One-shot bootstrap for the soc-stack CI runner on a Proxmox host.
 #

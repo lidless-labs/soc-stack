@@ -1,3 +1,5 @@
+<!-- content-guard: allow infrastructure/root-path file -->
+<!-- content-guard: allow pii/home-path file -->
 # CI setup
 
 soc-stack's CI runs in three layers:

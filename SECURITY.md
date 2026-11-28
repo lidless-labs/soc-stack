@@ -1,3 +1,4 @@
+<!-- content-guard: allow infrastructure/root-path file -->
 # Security Posture
 
 SOC Stack deploys security tooling, so it should be honest about its own security model. This document describes what the installer hardens, what it deliberately accepts, and where the line is.

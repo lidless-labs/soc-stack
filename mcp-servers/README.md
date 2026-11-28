@@ -1,3 +1,4 @@
+<!-- content-guard: allow infrastructure/private-hostname file -->
 # MCP Servers
 
 Nine Model Context Protocol servers for AI-augmented security operations. Each server connects an AI assistant (Claude, GPT, or any MCP client) directly to a security tool via the standardized MCP protocol.
