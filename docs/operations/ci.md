@@ -6,8 +6,9 @@ soc-stack's CI runs in three layers:
 
 | Layer | Where | Trigger | Catches |
 |---|---|---|---|
-| Shellcheck + bashate | GitHub Actions (ubuntu-latest) | every PR | syntax, unquoted vars, missing `set -euo pipefail` |
-| Bats unit tests (mocked `pct`/`qm`/`docker`) | GitHub Actions (ubuntu-latest) | every PR | shared lib logic, state machine, JSON schemas |
+| Shellcheck | GitHub Actions (ubuntu-latest) | every push and PR outside docs-only changes | syntax, unquoted vars, missing `set -euo pipefail` |
+| Bats unit tests (mocked `pct`/`qm`/`docker`) | GitHub Actions (ubuntu-latest) | every push and PR outside docs-only changes | shared lib logic, state machine, JSON schemas |
+| Component manifest validation | GitHub Actions (ubuntu-latest) | every push and PR outside docs-only changes | every component manifest parses as JSON |
 | Integration tests on real LXCs | Self-hosted runner LXC on a test Proxmox host | manual `workflow_dispatch` only | end-to-end |
 
 ## Action pins and updates

@@ -92,10 +92,14 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Deploy + assert ${{ github.event.inputs.component }}
-        run: bash tests/integration/ci-helpers/boot-test-env.sh "${{ github.event.inputs.component }}"
+        env:
+          COMPONENT: ${{ github.event.inputs.component }}
+        run: bash tests/integration/ci-helpers/boot-test-env.sh "$COMPONENT"
       - name: Tear down
         if: always()
-        run: bash tests/integration/ci-helpers/teardown-test-env.sh "${{ github.event.inputs.component }}"
+        env:
+          COMPONENT: ${{ github.event.inputs.component }}
+        run: bash tests/integration/ci-helpers/teardown-test-env.sh "$COMPONENT"
 
   integration-full:
     name: Integration (full stack)
