@@ -7,7 +7,7 @@
 # ------------------------------------------------------------------------------
 
 set -euo pipefail
-: "${NODE_MAJOR_VERSION:=22}"
+: "${NODE_MAJOR_VERSION:?NODE_MAJOR_VERSION must be supplied by scripts/setup/install.sh}"
 
 COMPONENT="Dashboards"
 LOG_TAG="[S³:${COMPONENT}]"
@@ -34,6 +34,46 @@ msg_info() { echo -e " ${INFO} ${LOG_TAG} ${1}..."; }
 msg_ok()   { echo -e " ${CM} ${LOG_TAG} ${1}"; }
 msg_error(){ echo -e " ${CROSS} ${LOG_TAG} ${1}"; }
 
+nodejs_needs_install() {
+  if ! command -v node &>/dev/null; then
+    return 0
+  fi
+  local installed_major
+  installed_major="$(node -v | cut -d. -f1 | tr -d v)"
+  (( installed_major < NODE_MAJOR_VERSION ))
+}
+
+cleanup_nodesource_config() {
+  local apt_root="${1:-}"
+  rm -f "${apt_root}/etc/apt/sources.list.d/nodesource.list" \
+    "${apt_root}/usr/share/keyrings/nodesource.gpg"
+  if nodejs_needs_install; then
+    rm -f "${apt_root}/etc/apt/sources.list.d/nodesource.sources" \
+      "${apt_root}/etc/apt/keyrings/nodesource.gpg"
+  fi
+}
+
+install_nodejs_from_nodesource() {
+  local apt_root="${1:-}"
+  local keyring_dir="${apt_root}/etc/apt/keyrings"
+  local sources_dir="${apt_root}/etc/apt/sources.list.d"
+  rm -f "${sources_dir}/nodesource.sources" "${keyring_dir}/nodesource.gpg"
+  install -m 0755 -d "${keyring_dir}" "${sources_dir}"
+  curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key \
+    | gpg --dearmor --yes -o "${keyring_dir}/nodesource.gpg"
+  chmod a+r "${keyring_dir}/nodesource.gpg"
+  cat > "${sources_dir}/nodesource.sources" <<EOF
+Types: deb
+URIs: https://deb.nodesource.com/node_${NODE_MAJOR_VERSION}.x
+Suites: nodistro
+Components: main
+Architectures: $(dpkg --print-architecture)
+Signed-By: ${keyring_dir}/nodesource.gpg
+EOF
+  apt-get update -qq &>/dev/null
+  apt-get install -y -qq nodejs &>/dev/null
+}
+
 # ── Idempotency Check ────────────────────────────────────────────────────────
 if [[ -d "$BROHUNTER_DIR" && -d "$PLAYBOOKFORGE_DIR" ]]; then
   if systemctl is-active --quiet s3-bro-hunter 2>/dev/null && \
@@ -44,12 +84,9 @@ if [[ -d "$BROHUNTER_DIR" && -d "$PLAYBOOKFORGE_DIR" ]]; then
 fi
 
 # ── System Prep ───────────────────────────────────────────────────────────────
-rm -f /etc/apt/sources.list.d/nodesource.list \
-  /etc/apt/sources.list.d/nodesource.sources \
-  /usr/share/keyrings/nodesource.gpg \
-  /etc/apt/keyrings/nodesource.gpg
 msg_info "Updating system packages"
 export DEBIAN_FRONTEND=noninteractive
+cleanup_nodesource_config
 apt-get update -qq &>/dev/null
 apt-get upgrade -y -qq &>/dev/null
 msg_ok "System updated"
@@ -58,33 +95,10 @@ msg_info "Installing prerequisites"
 apt-get install -y -qq curl ca-certificates gnupg git nginx python3 python3-pip python3-venv &>/dev/null
 msg_ok "Prerequisites installed"
 
-nodejs_needs_install() {
-  if ! command -v node &>/dev/null; then
-    return 0
-  fi
-  local installed_major
-  installed_major="$(node -v | cut -d. -f1 | tr -d v)"
-  (( installed_major < NODE_MAJOR_VERSION ))
-}
-
 # ── Install the supported Node.js LTS ─────────────────────────────────────────
 if nodejs_needs_install; then
   msg_info "Installing Node.js ${NODE_MAJOR_VERSION}"
-  install -m 0755 -d /etc/apt/keyrings
-  curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key -o /tmp/nodesource-repo.gpg.key
-  gpg --dearmor --yes -o /etc/apt/keyrings/nodesource.gpg /tmp/nodesource-repo.gpg.key
-  chmod a+r /etc/apt/keyrings/nodesource.gpg
-  rm -f /tmp/nodesource-repo.gpg.key
-  cat > /etc/apt/sources.list.d/nodesource.sources <<EOF
-Types: deb
-URIs: https://deb.nodesource.com/node_${NODE_MAJOR_VERSION}.x
-Suites: nodistro
-Components: main
-Architectures: $(dpkg --print-architecture)
-Signed-By: /etc/apt/keyrings/nodesource.gpg
-EOF
-  apt-get update -qq
-  apt-get install -y -qq nodejs &>/dev/null
+  install_nodejs_from_nodesource
   msg_ok "Node.js $(node -v) installed"
 else
   msg_ok "Node.js $(node -v) already installed"

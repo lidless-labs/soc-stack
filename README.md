@@ -218,6 +218,7 @@ soc-stack/
 │   │   ├── preflight.sh
 │   │   ├── lxc.sh
 │   │   ├── navigator.sh        # ATT&CK Navigator coverage layer emitter
+│   │   ├── nodejs.sh            # shared Node.js runtime major
 │   │   ├── health.sh           # opt-in post-install health report
 │   │   └── data/
 │   │       └── attack-coverage.json

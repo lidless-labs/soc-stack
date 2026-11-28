@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # scripts/components/mcp/deploy.sh
 # Runs INSIDE the mcp LXC. Idempotent. Installs 7 MCP servers by default (9 with opt-in) as systemd services.
-# NODE_MAJOR_VERSION defaults to 22; the orchestrator supplies the shared value.
+# NODE_MAJOR_VERSION is supplied by the orchestrator from scripts/lib/nodejs.sh.
 
 set -euo pipefail
-: "${NODE_MAJOR_VERSION:=22}"
+: "${NODE_MAJOR_VERSION:?NODE_MAJOR_VERSION must be supplied by the orchestrator}"
 : "${SOC_STATE_DIR:?}"; : "${SOC_COMPONENT:=mcp}"
 : "${SOC_MCP_BIND_HOST:=127.0.0.1}"
 STATE_FILE="${SOC_STATE_DIR}/state/${SOC_COMPONENT}.json"
@@ -55,12 +55,6 @@ done
 
 export DEBIAN_FRONTEND=noninteractive
 
-# Retire NodeSource's legacy one-line/deb822 entries and old signing-key path.
-rm -f /etc/apt/sources.list.d/nodesource.list \
-  /etc/apt/sources.list.d/nodesource.sources \
-  /usr/share/keyrings/nodesource.gpg \
-  /etc/apt/keyrings/nodesource.gpg
-
 nodejs_needs_install() {
   if ! command -v node >/dev/null 2>&1; then
     return 0
@@ -69,6 +63,39 @@ nodejs_needs_install() {
   installed_major="$(node -v | sed 's/[v.]/ /g' | awk '{print $1}')"
   (( installed_major < NODE_MAJOR_VERSION ))
 }
+
+cleanup_nodesource_config() {
+  local apt_root="${1:-}"
+  rm -f "${apt_root}/etc/apt/sources.list.d/nodesource.list" \
+    "${apt_root}/usr/share/keyrings/nodesource.gpg"
+  if nodejs_needs_install; then
+    rm -f "${apt_root}/etc/apt/sources.list.d/nodesource.sources" \
+      "${apt_root}/etc/apt/keyrings/nodesource.gpg"
+  fi
+}
+
+install_nodejs_from_nodesource() {
+  local apt_root="${1:-}"
+  local keyring_dir="${apt_root}/etc/apt/keyrings"
+  local sources_dir="${apt_root}/etc/apt/sources.list.d"
+  rm -f "${sources_dir}/nodesource.sources" "${keyring_dir}/nodesource.gpg"
+  install -m 0755 -d "${keyring_dir}" "${sources_dir}"
+  curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key \
+    | gpg --dearmor --yes -o "${keyring_dir}/nodesource.gpg"
+  chmod a+r "${keyring_dir}/nodesource.gpg"
+  cat > "${sources_dir}/nodesource.sources" <<EOF
+Types: deb
+URIs: https://deb.nodesource.com/node_${NODE_MAJOR_VERSION}.x
+Suites: nodistro
+Components: main
+Architectures: $(dpkg --print-architecture)
+Signed-By: ${keyring_dir}/nodesource.gpg
+EOF
+  apt-get update -qq
+  apt-get install -y -qq nodejs
+}
+
+cleanup_nodesource_config
 
 # Active proxy units can survive a server exiting, so also check Node on reruns.
 if [[ "${all_active}" -eq 0 ]] || nodejs_needs_install; then
@@ -84,21 +111,7 @@ if [[ "${all_active}" -eq 0 ]] || nodejs_needs_install; then
 
   if nodejs_needs_install; then
     log "installing Node.js ${NODE_MAJOR_VERSION}"
-    install -m 0755 -d /etc/apt/keyrings
-    curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key -o /tmp/nodesource-repo.gpg.key
-    gpg --dearmor --yes -o /etc/apt/keyrings/nodesource.gpg /tmp/nodesource-repo.gpg.key
-    chmod a+r /etc/apt/keyrings/nodesource.gpg
-    rm -f /tmp/nodesource-repo.gpg.key
-    cat > /etc/apt/sources.list.d/nodesource.sources <<EOF
-Types: deb
-URIs: https://deb.nodesource.com/node_${NODE_MAJOR_VERSION}.x
-Suites: nodistro
-Components: main
-Architectures: $(dpkg --print-architecture)
-Signed-By: /etc/apt/keyrings/nodesource.gpg
-EOF
-    apt-get update -qq
-    apt-get install -y -qq nodejs
+    install_nodejs_from_nodesource
   fi
 fi
 

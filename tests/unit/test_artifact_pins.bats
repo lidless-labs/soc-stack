@@ -78,6 +78,7 @@ mock_wazuh() {
 }
 
 mock_proxy() {
+  export NODE_MAJOR_VERSION=22
   export PIN_PROXY_ROOT="${BATS_TEST_TMPDIR}/proxy"
   export PIN_PROXY_FIXTURE="${REPO_ROOT}/tests/unit/fixtures/artifact-pins/mcp_proxy-0.15.0-py3-none-any.whl"
   mkdir -p "${PIN_PROXY_ROOT}/bin"
@@ -96,11 +97,23 @@ PIP
   chmod +x "${PIN_PROXY_ROOT}/bin/pip"
   systemctl() { return 1; }
   apt-get() { :; }
-  curl() { :; }
+  curl() { printf 'fixture signing key\n'; }
+  gpg() {
+    local output=""
+    while [[ $# -gt 0 ]]; do
+      [[ "$1" == -o ]] && { output="$2"; shift 2; continue; }
+      shift
+    done
+    [[ -n "${output}" ]] || return 1
+    cat > "${output}"
+  }
+  dpkg() { [[ "$1" == '--print-architecture' ]] && printf 'amd64\n'; }
   node() { echo v20.0.0; }
   python3() { :; }
-  export -f systemctl apt-get curl node python3
+  export -f systemctl apt-get curl gpg dpkg node python3
   sed -e "s|INSTALL_DIR=\"/opt/soc-mcp\"|INSTALL_DIR=\"${BATS_TEST_TMPDIR}/servers\"|" \
+      -e "s|/etc/apt|${BATS_TEST_TMPDIR}/apt|g" \
+      -e "s|/usr/share/keyrings|${BATS_TEST_TMPDIR}/usr/share/keyrings|g" \
       -e "s|/opt/mcp-proxy|${PIN_PROXY_ROOT}|g" \
       -e "s|/usr/local/bin/mcp-proxy|${BATS_TEST_TMPDIR}/mcp-proxy|g" \
       "${REPO_ROOT}/scripts/components/mcp/deploy.sh" > "${BATS_TEST_TMPDIR}/deploy.sh"
