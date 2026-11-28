@@ -7,6 +7,7 @@
 # ------------------------------------------------------------------------------
 
 set -euo pipefail
+: "${NODE_MAJOR_VERSION:=22}"
 
 COMPONENT="Dashboards"
 LOG_TAG="[S³:${COMPONENT}]"
@@ -43,6 +44,10 @@ if [[ -d "$BROHUNTER_DIR" && -d "$PLAYBOOKFORGE_DIR" ]]; then
 fi
 
 # ── System Prep ───────────────────────────────────────────────────────────────
+rm -f /etc/apt/sources.list.d/nodesource.list \
+  /etc/apt/sources.list.d/nodesource.sources \
+  /usr/share/keyrings/nodesource.gpg \
+  /etc/apt/keyrings/nodesource.gpg
 msg_info "Updating system packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq &>/dev/null
@@ -53,16 +58,31 @@ msg_info "Installing prerequisites"
 apt-get install -y -qq curl ca-certificates gnupg git nginx python3 python3-pip python3-venv &>/dev/null
 msg_ok "Prerequisites installed"
 
+nodejs_needs_install() {
+  if ! command -v node &>/dev/null; then
+    return 0
+  fi
+  local installed_major
+  installed_major="$(node -v | cut -d. -f1 | tr -d v)"
+  (( installed_major < NODE_MAJOR_VERSION ))
+}
+
 # ── Install the supported Node.js LTS ─────────────────────────────────────────
-if ! command -v node &>/dev/null || (( "$(node -v | cut -d. -f1 | tr -d v)" < NODE_MAJOR_VERSION )); then
+if nodejs_needs_install; then
   msg_info "Installing Node.js ${NODE_MAJOR_VERSION}"
   install -m 0755 -d /etc/apt/keyrings
   curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key -o /tmp/nodesource-repo.gpg.key
   gpg --dearmor --yes -o /etc/apt/keyrings/nodesource.gpg /tmp/nodesource-repo.gpg.key
   chmod a+r /etc/apt/keyrings/nodesource.gpg
   rm -f /tmp/nodesource-repo.gpg.key
-  echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_${NODE_MAJOR_VERSION}.x nodistro main" \
-    > /etc/apt/sources.list.d/nodesource.list
+  cat > /etc/apt/sources.list.d/nodesource.sources <<EOF
+Types: deb
+URIs: https://deb.nodesource.com/node_${NODE_MAJOR_VERSION}.x
+Suites: nodistro
+Components: main
+Architectures: $(dpkg --print-architecture)
+Signed-By: /etc/apt/keyrings/nodesource.gpg
+EOF
   apt-get update -qq
   apt-get install -y -qq nodejs &>/dev/null
   msg_ok "Node.js $(node -v) installed"

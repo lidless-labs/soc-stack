@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # scripts/components/mcp/deploy.sh
 # Runs INSIDE the mcp LXC. Idempotent. Installs 9 MCP servers as systemd services.
+# NODE_MAJOR_VERSION defaults to 22; the orchestrator supplies the shared value.
 
 set -euo pipefail
+: "${NODE_MAJOR_VERSION:=22}"
 : "${SOC_STATE_DIR:?}"; : "${SOC_COMPONENT:=mcp}"
 : "${SOC_MCP_BIND_HOST:=127.0.0.1}"
 STATE_FILE="${SOC_STATE_DIR}/state/${SOC_COMPONENT}.json"
@@ -46,9 +48,23 @@ done
 
 export DEBIAN_FRONTEND=noninteractive
 
+# Retire NodeSource's legacy one-line/deb822 entries and old signing-key path.
+rm -f /etc/apt/sources.list.d/nodesource.list \
+  /etc/apt/sources.list.d/nodesource.sources \
+  /usr/share/keyrings/nodesource.gpg \
+  /etc/apt/keyrings/nodesource.gpg
+
+nodejs_needs_install() {
+  if ! command -v node >/dev/null 2>&1; then
+    return 0
+  fi
+  local installed_major
+  installed_major="$(node -v | sed 's/[v.]/ /g' | awk '{print $1}')"
+  (( installed_major < NODE_MAJOR_VERSION ))
+}
+
 # Active proxy units can survive a server exiting, so also check Node on reruns.
-if [[ "${all_active}" -eq 0 ]] || ! command -v node >/dev/null 2>&1 \
-  || (( "$(node -v | sed 's/[v.]/ /g' | awk '{print $1}')" < NODE_MAJOR_VERSION )); then
+if [[ "${all_active}" -eq 0 ]] || nodejs_needs_install; then
   log "installing deps"
   apt-get update -qq
   apt-get install -y -qq curl git ca-certificates gnupg jq openssl python3-pip python3-venv
@@ -59,15 +75,21 @@ if [[ "${all_active}" -eq 0 ]] || ! command -v node >/dev/null 2>&1 \
     sleep 2
   done
 
-  if ! command -v node >/dev/null 2>&1 || (( "$(node -v | sed 's/[v.]/ /g' | awk '{print $1}')" < NODE_MAJOR_VERSION )); then
+  if nodejs_needs_install; then
     log "installing Node.js ${NODE_MAJOR_VERSION}"
     install -m 0755 -d /etc/apt/keyrings
     curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key -o /tmp/nodesource-repo.gpg.key
     gpg --dearmor --yes -o /etc/apt/keyrings/nodesource.gpg /tmp/nodesource-repo.gpg.key
     chmod a+r /etc/apt/keyrings/nodesource.gpg
     rm -f /tmp/nodesource-repo.gpg.key
-    echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_${NODE_MAJOR_VERSION}.x nodistro main" \
-      > /etc/apt/sources.list.d/nodesource.list
+    cat > /etc/apt/sources.list.d/nodesource.sources <<EOF
+Types: deb
+URIs: https://deb.nodesource.com/node_${NODE_MAJOR_VERSION}.x
+Suites: nodistro
+Components: main
+Architectures: $(dpkg --print-architecture)
+Signed-By: /etc/apt/keyrings/nodesource.gpg
+EOF
     apt-get update -qq
     apt-get install -y -qq nodejs
   fi

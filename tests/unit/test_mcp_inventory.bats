@@ -57,28 +57,56 @@ load helpers/load.bash
   done
 }
 
-@test "MCP Node install upgrades missing and older versions through signed apt" {
-  local script="${REPO_ROOT}/scripts/components/mcp/deploy.sh"
-  grep -Fq '"$(node -v | sed' "${script}"
-  grep -Fq '< NODE_MAJOR_VERSION' "${script}"
-  grep -Fq 'apt-get install -y -qq nodejs' "${script}"
-  grep -Fq 'apt-get update -qq' "${script}"
-  grep -Fq 'gpg --dearmor' "${script}"
-  ! grep -Fq 'setup_' "${script}"
+@test "Node install guard installs missing and Node 20, skips Node 22" {
+  local script guard version decision
+  NODE_MAJOR_VERSION=22
+  command() {
+    if [[ "$*" == '-v node' ]]; then
+      [[ "${version}" != missing ]]
+    else
+      builtin command "$@"
+    fi
+  }
+  node() { printf '%s\n' "${version}"; }
+
+  for script in \
+    "${REPO_ROOT}/scripts/components/mcp/deploy.sh" \
+    "${REPO_ROOT}/scripts/components/dashboards/deploy.sh" \
+    "${REPO_ROOT}/scripts/setup/components/dashboards.sh"; do
+    guard="$(sed -n '/^nodejs_needs_install() {$/,/^}$/p' "${script}")"
+    [[ -n "${guard}" ]]
+    eval "${guard}"
+    for version in missing v20.19.0 v22.0.0; do
+      if nodejs_needs_install; then decision=install; else decision=skip; fi
+      case "${version}" in
+        missing|v20*) [[ "${decision}" == install ]] ;;
+        v22*) [[ "${decision}" == skip ]] ;;
+      esac
+    done
+  done
 }
 
 @test "Node deploy scripts use the shared major and signed NodeSource repository" {
   local script
   for script in \
     "${REPO_ROOT}/scripts/components/mcp/deploy.sh" \
-    "${REPO_ROOT}/scripts/components/dashboards/deploy.sh"; do
+    "${REPO_ROOT}/scripts/components/dashboards/deploy.sh" \
+    "${REPO_ROOT}/scripts/setup/components/dashboards.sh"; do
     [[ "$(grep -c 'NODE_MAJOR_VERSION' "${script}")" -gt 0 ]]
-    ! grep -Eq '(^|[^[:digit:]])(20|22)([^[:digit:]]|$)' "${script}"
-    ! grep -Fq '| bash' "${script}"
+    if grep -Eq 'nodesource\.com/node_(20|22)\.x|setup_(20|22)\.x' "${script}"; then
+      return 1
+    fi
+    if grep -Fq '| bash' "${script}"; then
+      return 1
+    fi
     grep -Fq 'https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key' "${script}"
-    grep -Fq 'signed-by=/etc/apt/keyrings/nodesource.gpg' "${script}"
+    grep -Fq 'Signed-By: /etc/apt/keyrings/nodesource.gpg' "${script}"
+    grep -Fq 'nodesource.list' "${script}"
+    grep -Fq 'nodesource.sources' "${script}"
+    grep -Fq '/usr/share/keyrings/nodesource.gpg' "${script}"
   done
   [[ "$(grep -c '^NODE_MAJOR_VERSION=22$' "${REPO_ROOT}/scripts/lib/nodejs.sh")" -eq 1 ]]
+  grep -Fq 'NODE_MAJOR_VERSION' "${REPO_ROOT}/docs/adding-a-component.md"
 }
 
 @test "MCP existing clone resets origin to its pinned repository before fetch" {

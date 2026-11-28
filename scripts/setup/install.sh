@@ -27,6 +27,7 @@
 # ------------------------------------------------------------------------------
 
 set -euo pipefail
+: "${NODE_MAJOR_VERSION:=22}"
 
 # ── Globals ───────────────────────────────────────────────────────────────────
 SCRIPT_VERSION="1.0.0"
@@ -510,17 +511,7 @@ install_component() {
 
     if [[ -f "$script_path" && -s "$script_path" ]]; then
       pct push "$vmid" "$script_path" "/tmp/${comp}.sh" &>/dev/null
-      if [[ "$comp" == "dashboards" ]]; then
-        local nodejs_path="${TEMP_DIR}/nodejs.sh"
-        wget -qO "$nodejs_path" "${REPO_URL}/scripts/lib/nodejs.sh" 2>/dev/null || true
-        if [[ -f "$nodejs_path" && -s "$nodejs_path" ]]; then
-          # shellcheck disable=SC1090
-          source "$nodejs_path"
-          pct exec "$vmid" -- env NODE_MAJOR_VERSION="$NODE_MAJOR_VERSION" bash "/tmp/${comp}.sh" &>> "$LOG_FILE" || true
-        fi
-      else
-        pct exec "$vmid" -- bash "/tmp/${comp}.sh" &>> "$LOG_FILE" || true
-      fi
+      pct exec "$vmid" -- bash "/tmp/${comp}.sh" &>> "$LOG_FILE" || true
     fi
   fi
 
