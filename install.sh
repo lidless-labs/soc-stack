@@ -24,7 +24,7 @@ fi
 echo "[install.sh] bootstrapping soc-stack from ${REPO_URL} (ref ${REPO_REF})"
 mkdir -p "$(dirname "${LOCAL_CACHE}")"
 if [[ -d "${LOCAL_CACHE}/.git" ]]; then
-  (cd "${LOCAL_CACHE}" && git fetch --quiet origin "${REPO_REF}" && git checkout --quiet "${REPO_REF}" && git pull --ff-only --quiet)
+  (cd "${LOCAL_CACHE}" && git remote set-url origin "${REPO_URL}" && git fetch --quiet origin "${REPO_REF}" && git checkout --quiet "${REPO_REF}" && git pull --ff-only --quiet)
 else
   rm -rf "${LOCAL_CACHE}"
   git clone --quiet --branch "${REPO_REF}" --depth 1 "${REPO_URL}" "${LOCAL_CACHE}"

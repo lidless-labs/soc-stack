@@ -162,7 +162,9 @@ WantedBy=multi-user.target
 UEOF
 
   systemctl daemon-reload
-  systemctl enable --now "soc-mcp-${name}.service" >/dev/null 2>&1 || true
+  systemctl enable "soc-mcp-${name}.service" >/dev/null 2>&1 || true
+  # Restart so a rerun picks up a new Node, entry point or checkout.
+  systemctl restart "soc-mcp-${name}.service" >/dev/null 2>&1 || true
 
   ENDPOINTS_JSON="$(jq --arg n "${name}" --arg url "http://${ENDPOINT_HOST}:${port}/sse" --arg tok "${token}" \
     '. + [{name:$n, url:$url, token:$tok}]' <<< "${ENDPOINTS_JSON}")"
