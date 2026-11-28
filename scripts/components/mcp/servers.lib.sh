@@ -36,7 +36,9 @@ mcp_select_servers() {
 mcp_load_deployed_servers() {
   local state_file="$1" name names
   MCP_SERVERS=()
-  [[ -f "${state_file}" ]] || { mcp_select_servers 0; return; }
+  [[ -f "${state_file}" ]] || {
+    printf 'MCP state file missing: %s\n' "${state_file}" >&2; return 2;
+  }
   names="$(jq -er '.mcp_endpoints | if type == "array" and length > 0 then .[].name else error("missing MCP endpoints") end' "${state_file}")" || return 2
   while IFS= read -r name; do
     [[ -n "${SERVERS[$name]:-}" ]] || {

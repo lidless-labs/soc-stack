@@ -11,7 +11,7 @@ The per-server repositories linked below are the same code as standalone project
 
 ## Archived integrations are opt-in
 
-The installer deploys seven servers by default on SSE ports 3001-3007. Rapid7 and Sophos remain in the inventory, but their upstream repositories are archived and will not receive fixes. Set `SOC_MCP_EXTRA_SERVERS=1` in the installer environment to deploy all nine, for example `sudo env SOC_MCP_EXTRA_SERVERS=1 bash install.sh --components mcp`. This adds Rapid7 on port 3008 and Sophos on port 3009 and prints an archived-repository warning. Verification and integration use the deployed endpoint state; they do not require the flag again. Credentials alone do not opt in. Use `--force` when changing an already deployed component; opting out does not stop existing optional services.
+The installer deploys seven servers by default on SSE ports 3001-3007. Rapid7 and Sophos remain in the inventory, but their upstream repositories are archived and will not receive fixes. Set `SOC_MCP_EXTRA_SERVERS=1` in the installer environment to deploy all nine, for example `sudo env SOC_MCP_EXTRA_SERVERS=1 bash install.sh --components mcp`. This adds Rapid7 on port 3008 and Sophos on port 3009 and prints an archived-repository warning. Verification and integration use the deployed endpoint state; they do not require the flag again. Credentials alone do not opt in. Use `--force` when changing an already deployed component; redeploying with `SOC_MCP_EXTRA_SERVERS=0` stops and disables existing Rapid7 and Sophos services. Their files and saved credentials are retained for later opt-in.
 
 The ports in the REST client table below are upstream API ports, not the MCP SSE listening ports.
 

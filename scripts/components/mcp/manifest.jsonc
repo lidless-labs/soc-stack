@@ -9,7 +9,7 @@
     "standard":   { "ram_mb": 2048, "disk_gb": 15, "cores": 2 },
     "production": { "ram_mb": 4096, "disk_gb": 20, "cores": 2 }
   },
-  "ports": [3001, 3002, 3003, 3004, 3005, 3006, 3007],
+  "ports": [3001, 3002, 3003, 3004, 3005, 3006, 3007, 3008, 3009],
   "template_pattern": "ubuntu-22.04-standard",
   "features": ["nesting=1"],
   "unprivileged": true,

@@ -27,6 +27,18 @@ else
   log "skipping rapid7 and sophos (archived upstream); set SOC_MCP_EXTRA_SERVERS=1 to opt in"
 fi
 
+# Retiring the opt-in selection must also close previously deployed endpoints.
+# Only manage the two owned optional units; preserve their files for later opt-in.
+for name in "${MCP_OPTIONAL_SERVERS[@]}"; do
+  if ! mcp_server_selected "${name}"; then
+    if systemctl is-enabled --quiet "soc-mcp-${name}.service" 2>/dev/null \
+      || systemctl is-active --quiet "soc-mcp-${name}.service" 2>/dev/null; then
+      log "stopping and disabling unselected soc-mcp-${name}.service"
+      systemctl disable --now "soc-mcp-${name}.service"
+    fi
+  fi
+done
+
 # Idempotency: every systemd unit active?
 all_active=1
 for name in "${MCP_SERVERS[@]}"; do
