@@ -2,10 +2,10 @@
 
 load helpers/load.bash
 
-# Read only the declaration. Sourcing deploy.sh would provision services.
+# Read only the shared inventory. Sourcing deploy.sh would provision services.
 @test "MCP inventory uses canonical URLs and full commit pins" {
   local inventory name repo ref port env_keys entry_point
-  inventory="$(sed -n '/^declare -A SERVERS=(/,/^)/p' "${REPO_ROOT}/scripts/components/mcp/deploy.sh")"
+  inventory="$(sed -n '/^declare -A SERVERS=(/,/^)/p' "${REPO_ROOT}/scripts/components/mcp/servers.lib.sh")"
   [[ -n "${inventory}" ]]
   eval "${inventory}"
   [[ "${#SERVERS[@]}" -eq 9 ]]
@@ -24,7 +24,7 @@ load helpers/load.bash
 
 @test "every MCP row has the start entry point from its pinned package metadata" {
   local inventory name repo ref port env_keys entry_point extra
-  inventory="$(sed -n '/^declare -A SERVERS=(/,/^)/p' "${REPO_ROOT}/scripts/components/mcp/deploy.sh")"
+  inventory="$(sed -n '/^declare -A SERVERS=(/,/^)/p' "${REPO_ROOT}/scripts/components/mcp/servers.lib.sh")"
   eval "${inventory}"
   [[ "${#SERVERS[@]}" -eq 9 ]]
   for name in "${!SERVERS[@]}"; do
@@ -41,7 +41,7 @@ load helpers/load.bash
 @test "MCP unit template renders each row's entry point including arguments" {
   local inventory name repo ref port env_keys entry_point template unit dest env_file
   local SOC_MCP_BIND_HOST=127.0.0.1
-  inventory="$(sed -n '/^declare -A SERVERS=(/,/^)/p' "${REPO_ROOT}/scripts/components/mcp/deploy.sh")"
+  inventory="$(sed -n '/^declare -A SERVERS=(/,/^)/p' "${REPO_ROOT}/scripts/components/mcp/servers.lib.sh")"
   eval "${inventory}"
   template="$(sed -n '/^  cat > "${unit}" <<UEOF$/,/^UEOF$/p' "${REPO_ROOT}/scripts/components/mcp/deploy.sh")"
   [[ -n "${template}" ]]
@@ -107,4 +107,191 @@ load helpers/load.bash
   [[ "${lines[0]}" == "-C ${dest} remote set-url origin ${repo}" ]]
   [[ "${lines[1]}" == "-C ${dest} fetch --quiet origin" ]]
   [[ "${#lines[@]}" -eq 2 ]]
+}
+
+@test "shared MCP selection defaults to seven and requires explicit opt-in" {
+  source "${REPO_ROOT}/scripts/components/mcp/servers.lib.sh"
+  mcp_select_servers
+  [[ "${MCP_SERVERS[*]}" == 'wazuh thehive cortex misp zeek suricata mitre' ]]
+  mcp_select_servers 1
+  [[ "${MCP_SERVERS[*]}" == 'wazuh thehive cortex misp zeek suricata mitre rapid7 sophos' ]]
+  run mcp_select_servers true
+  assert_failure 2
+  assert_output 'SOC_MCP_EXTRA_SERVERS must be 0 or 1'
+}
+
+# Execute the actual component entry points with all host paths redirected to
+# a temporary tree and every service/network command replaced by a harmless stub.
+make_mcp_fixture() {
+  export MCP_FIXTURE="${BATS_TEST_TMPDIR}/fixture"
+  export MCP_CALLS="${MCP_FIXTURE}/calls"
+  mkdir -p "${MCP_FIXTURE}/bin" "${MCP_FIXTURE}/scripts" "${MCP_FIXTURE}/units" "${MCP_FIXTURE}/credentials"
+  local script
+  for script in deploy.sh verify.sh integrate.sh servers.lib.sh; do
+    sed -e "s|/opt/soc-mcp|${MCP_FIXTURE}/install|g" \
+        -e "s|/etc/soc-mcp|${MCP_FIXTURE}/env|g" \
+        -e "s|/etc/systemd/system|${MCP_FIXTURE}/units|g" \
+        -e "s|/etc/soc-stack|${MCP_FIXTURE}/credentials|g" \
+        "${REPO_ROOT}/scripts/components/mcp/${script}" > "${MCP_FIXTURE}/scripts/${script}"
+  done
+  cat > "${MCP_FIXTURE}/bin/stub" <<'STUB'
+#!/usr/bin/env bash
+set -eu
+cmd="${0##*/}"
+printf '%s %s\n' "${cmd}" "$*" >> "${MCP_CALLS}"
+case "${cmd}" in
+  systemctl)
+    action="$1"; unit="${*: -1}"; unit="${unit%.service}"
+    case "${action}" in
+      enable) touch "${MCP_FIXTURE}/units/${unit}.enabled" ;;
+      restart) touch "${MCP_FIXTURE}/units/${unit}.active" ;;
+      is-enabled) [[ -f "${MCP_FIXTURE}/units/${unit}.enabled" ]] ;;
+      is-active) [[ -f "${MCP_FIXTURE}/units/${unit}.active" ]] ;;
+      disable) rm -f "${MCP_FIXTURE}/units/${unit}.enabled" "${MCP_FIXTURE}/units/${unit}.active" ;;
+    esac ;;
+  npm) ;;
+  git) if [[ "$1" == clone ]]; then mkdir -p "${@: -1}/.git"; fi ;;
+  hostname) echo 192.0.2.1 ;;
+  node) echo v22.0.0 ;;
+  openssl) echo fixture-token ;;
+  pct)
+    action="$1"; shift 2
+    case "${action}" in
+      push) cp "$1" "$2" ;;
+      exec) shift; "$@" ;;
+      *) exit 99 ;;
+    esac ;;
+  *) exit 99 ;;
+esac
+STUB
+  chmod +x "${MCP_FIXTURE}/bin/stub"
+  for script in systemctl npm git hostname node openssl pct curl apt-get; do
+    ln -s stub "${MCP_FIXTURE}/bin/${script}"
+  done
+  export PATH="${MCP_FIXTURE}/bin:${PATH}"
+}
+
+@test "component entry points agree on default and opt-in deployments in a harmless fixture" {
+  make_mcp_fixture
+  local opt expected name port
+  for opt in 0 1; do
+    expected=$((7 + 2 * opt))
+    export SOC_STATE_DIR="${MCP_FIXTURE}/state-${opt}"
+    # Model an already active default set so dependency installation is skipped.
+    for name in wazuh thehive cortex misp zeek suricata mitre; do
+      touch "${MCP_FIXTURE}/units/soc-mcp-${name}.active"
+    done
+    if [[ "${opt}" == 1 ]]; then
+      touch "${MCP_FIXTURE}/units/soc-mcp-rapid7.active" "${MCP_FIXTURE}/units/soc-mcp-sophos.active"
+    fi
+    : > "${MCP_CALLS}"
+    run env SOC_MCP_EXTRA_SERVERS="${opt}" bash "${MCP_FIXTURE}/scripts/deploy.sh"
+    assert_success
+    assert_output --partial "deployed ${expected} MCP servers"
+    if [[ "${opt}" == 0 ]]; then
+      assert_output --partial 'skipping rapid7 and sophos (archived upstream)'
+      [[ ! -e "${MCP_FIXTURE}/env/rapid7.env" ]]
+      [[ ! -e "${MCP_FIXTURE}/env/sophos.env" ]]
+    else
+      assert_output --partial 'WARNING: rapid7 and sophos upstream repositories are archived'
+    fi
+    [[ "$(jq '.mcp_endpoints | length' "${SOC_STATE_DIR}/state/mcp.json")" == "${expected}" ]]
+    port=3001
+    while IFS= read -r name; do
+      [[ "${name}" == "http://127.0.0.1:${port}/sse" ]]
+      port=$((port + 1))
+    done < <(jq -r '.mcp_endpoints[].url' "${SOC_STATE_DIR}/state/mcp.json")
+    [[ "$(grep -c '^git .*checkout' "${MCP_CALLS}")" == "${expected}" ]]
+    [[ "$(grep -c '^systemctl enable' "${MCP_CALLS}")" == "${expected}" ]]
+
+    # Verification uses deployed state even when the operator flag disagrees.
+    : > "${MCP_CALLS}"
+    run env SOC_STATE_DIR="${MCP_FIXTURE}/unused" SOC_MCP_EXTRA_SERVERS="$((1 - opt))" bash "${MCP_FIXTURE}/scripts/verify.sh" "${SOC_STATE_DIR}"
+    assert_success
+    [[ "$(grep -c '^systemctl is-enabled' "${MCP_CALLS}")" == "${expected}" ]]
+
+    jq '.lxc.vmid = 9999' "${SOC_STATE_DIR}/state/mcp.json" > "${SOC_STATE_DIR}/state/new.json"
+    mv "${SOC_STATE_DIR}/state/new.json" "${SOC_STATE_DIR}/state/mcp.json"
+    printf 'RAPID7_URL=https://example.invalid\nRAPID7_API_KEY=fixture\n' > "${MCP_FIXTURE}/credentials/rapid7.env"
+    printf 'SOPHOS_CLIENT_ID=fixture\nSOPHOS_CLIENT_SECRET=fixture\n' > "${MCP_FIXTURE}/credentials/sophos.env"
+    : > "${MCP_CALLS}"
+    run env SOC_MCP_EXTRA_SERVERS="$((1 - opt))" bash "${MCP_FIXTURE}/scripts/integrate.sh"
+    assert_success
+    if [[ "${opt}" == 0 ]]; then
+      [[ "$(grep -c '^systemctl restart' "${MCP_CALLS}")" == 1 ]]
+      [[ "$(cat "${MCP_CALLS}")" != *rapid7* ]]
+      [[ "$(cat "${MCP_CALLS}")" != *sophos* ]]
+    else
+      [[ "$(grep -c '^systemctl restart' "${MCP_CALLS}")" == 3 ]]
+      assert_output --partial 'wired rapid7-mcp'
+      assert_output --partial 'wired sophos-mcp'
+    fi
+  done
+}
+
+@test "opting out after nine deployed stops and disables only archived units" {
+  make_mcp_fixture
+  export SOC_STATE_DIR="${MCP_FIXTURE}/state"
+  local name
+  for name in wazuh thehive cortex misp zeek suricata mitre rapid7 sophos; do
+    touch "${MCP_FIXTURE}/units/soc-mcp-${name}.active"
+  done
+  run env SOC_MCP_EXTRA_SERVERS=1 bash "${MCP_FIXTURE}/scripts/deploy.sh"
+  assert_success
+  [[ "$(jq '.mcp_endpoints | length' "${SOC_STATE_DIR}/state/mcp.json")" == 9 ]]
+  # Also cover an active unit whose boot enablement was already removed.
+  rm "${MCP_FIXTURE}/units/soc-mcp-sophos.enabled"
+  touch "${MCP_FIXTURE}/units/unrelated.active"
+  : > "${MCP_CALLS}"
+  run env SOC_MCP_EXTRA_SERVERS=0 bash "${MCP_FIXTURE}/scripts/deploy.sh"
+  assert_success
+  for name in rapid7 sophos; do
+    assert_output --partial "stopping and disabling unselected soc-mcp-${name}.service"
+    [[ ! -e "${MCP_FIXTURE}/units/soc-mcp-${name}.enabled" ]]
+    [[ ! -e "${MCP_FIXTURE}/units/soc-mcp-${name}.active" ]]
+  done
+  [[ "$(grep -c '^systemctl disable --now' "${MCP_CALLS}")" == 2 ]]
+  [[ -f "${MCP_FIXTURE}/units/unrelated.active" ]]
+  [[ "$(jq '.mcp_endpoints | length' "${SOC_STATE_DIR}/state/mcp.json")" == 7 ]]
+  : > "${MCP_CALLS}"
+  run env SOC_MCP_EXTRA_SERVERS=0 bash "${MCP_FIXTURE}/scripts/deploy.sh"
+  assert_success
+  [[ "$(cat "${MCP_CALLS}")" != *'systemctl disable'* ]]
+}
+
+@test "MCP verify fails visibly without deployed state and checks no units" {
+  make_mcp_fixture
+  : > "${MCP_CALLS}"
+  run bash "${MCP_FIXTURE}/scripts/verify.sh" "${MCP_FIXTURE}/missing"
+  assert_failure 2
+  assert_output --partial 'MCP state file missing:'
+  [[ ! -s "${MCP_CALLS}" ]]
+}
+
+@test "integration assertion probes exactly the seven or nine recorded endpoint URLs" {
+  local count result
+  export MCP_HTTP_CALLS="${BATS_TEST_TMPDIR}/http-calls"
+  mkdir -p "${BATS_TEST_TMPDIR}/http-bin"
+  cat > "${BATS_TEST_TMPDIR}/http-bin/curl" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "${*: -1}" >> "${MCP_HTTP_CALLS}"
+printf 200
+STUB
+  chmod +x "${BATS_TEST_TMPDIR}/http-bin/curl"
+  for count in 7 9; do
+    result="${BATS_TEST_TMPDIR}/result-${count}.json"
+    # Deliberately use non-default addresses/ports to detect reconstructed URLs.
+    jq -n --argjson count "${count}" '{components:[{name:"mcp",status:"deployed",
+      mcp_endpoints:[range(0;$count) | {name:("fixture-"+tostring),
+      url:("http://192.0.2.2:"+((4100+.)|tostring)+"/sse"),token:"fixture"}]}]}' > "${result}"
+    : > "${MCP_HTTP_CALLS}"
+    run env PATH="${BATS_TEST_TMPDIR}/http-bin:${PATH}" bash "${REPO_ROOT}/tests/integration/assert-mcp.sh" "${result}"
+    assert_success
+    assert_output --partial "all ${count} MCP SSE endpoints responding"
+    diff <(jq -r '.components[0].mcp_endpoints[].url' "${result}") "${MCP_HTTP_CALLS}"
+  done
+  printf '{"components":[{"name":"mcp","status":"deployed","mcp_endpoints":[]}]}' > "${result}"
+  run bash "${REPO_ROOT}/tests/integration/assert-mcp.sh" "${result}"
+  assert_failure
+  assert_output --partial 'missing or empty mcp_endpoints'
 }

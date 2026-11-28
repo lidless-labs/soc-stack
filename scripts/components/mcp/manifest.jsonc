@@ -1,7 +1,7 @@
 {
   "name": "mcp",
   "display_name": "MCP Servers",
-  "description": "9 MCP servers (wazuh, thehive, cortex, misp, zeek, suricata, mitre, rapid7, sophos) running HTTP/SSE transport in a dedicated LXC",
+  "description": "7 default MCP servers plus 2 archived opt-in integrations (rapid7, sophos) running HTTP/SSE transport in a dedicated LXC",
   "depends_on": ["wazuh", "thehive-cortex", "misp", "zeek-suricata"],
   "provides": ["mcp_endpoints"],
   "presets": {

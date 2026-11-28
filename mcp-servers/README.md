@@ -1,13 +1,19 @@
 <!-- content-guard: allow infrastructure/private-hostname file -->
 # MCP Servers
 
-Nine Model Context Protocol servers for AI-augmented security operations. Each server connects an AI assistant (Claude, GPT, or any MCP client) directly to a security tool via the standardized MCP protocol.
+Seven default Model Context Protocol servers and two archived opt-in integrations for AI-augmented security operations. Each server connects an AI assistant (Claude, GPT, or any MCP client) directly to a security tool via the standardized MCP protocol.
 
 ## Bundled vs standalone
 
 The SOC Stack installer is **self-contained**: `scripts/components/mcp/deploy.sh` clones each server at a pinned commit, builds it inside the MCP LXC, and exposes it over SSE via `mcp-proxy`, with credentials wired in automatically from peer component state. You do not need to install anything from this page when using the installer.
 
 The per-server repositories linked below are the same code as standalone projects: use them when you want to run a single server against an existing tool (your own Wazuh, a production TheHive) outside of SOC Stack, or to fork and customize. The environment variables documented per server apply in both cases.
+
+## Archived integrations are opt-in
+
+The installer deploys seven servers by default on SSE ports 3001-3007. Rapid7 and Sophos remain in the inventory, but their upstream repositories are archived and will not receive fixes. Set `SOC_MCP_EXTRA_SERVERS=1` in the installer environment to deploy all nine, for example `sudo env SOC_MCP_EXTRA_SERVERS=1 bash install.sh --components mcp`. This adds Rapid7 on port 3008 and Sophos on port 3009 and prints an archived-repository warning. Verification and integration use the deployed endpoint state; they do not require the flag again. Credentials alone do not opt in. Use `--force` when changing an already deployed component; redeploying with `SOC_MCP_EXTRA_SERVERS=0` stops and disables existing Rapid7 and Sophos services. Their files and saved credentials are retained for later opt-in.
+
+The ports in the REST client table below are upstream API ports, not the MCP SSE listening ports.
 
 ## Server Overview
 
@@ -323,7 +329,7 @@ MITRE_AUTO_UPDATE=true  # Optional, auto-download latest STIX bundles
 
 ---
 
-### 8. rapid7-mcp
+### 8. rapid7-mcp (archived, opt-in)
 
 **Repository:** [github.com/solomonneas/rapid7-mcp](https://github.com/solomonneas/rapid7-mcp)
 
@@ -363,7 +369,7 @@ RAPID7_VERIFY_SSL=false  # Optional
 
 ---
 
-### 9. sophos-mcp
+### 9. sophos-mcp (archived, opt-in)
 
 **Repository:** [github.com/solomonneas/sophos-mcp](https://github.com/solomonneas/sophos-mcp)
 

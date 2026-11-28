@@ -67,6 +67,12 @@ lxc_push_script() {
   local vmid="$1"
   local local_path="$2"
   local remote_path="$3"
+  # Component scripts can share sibling *.lib.sh helpers inside the LXC.
+  local helper
+  for helper in "$(dirname "${local_path}")"/*.lib.sh; do
+    [[ -f "${helper}" ]] || continue
+    pct push "${vmid}" "${helper}" "$(dirname "${remote_path}")/$(basename "${helper}")"
+  done
   pct push "${vmid}" "${local_path}" "${remote_path}"
   pct exec "${vmid}" -- chmod +x "${remote_path}"
 }
