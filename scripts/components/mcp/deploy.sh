@@ -48,10 +48,10 @@ export DEBIAN_FRONTEND=noninteractive
 
 # Active proxy units can survive a server exiting, so also check Node on reruns.
 if [[ "${all_active}" -eq 0 ]] || ! command -v node >/dev/null 2>&1 \
-  || (( "$(node -v | sed 's/[v.]/ /g' | awk '{print $1}')" < 22 )); then
+  || (( "$(node -v | sed 's/[v.]/ /g' | awk '{print $1}')" < NODE_MAJOR_VERSION )); then
   log "installing deps"
   apt-get update -qq
-  apt-get install -y -qq curl git ca-certificates jq openssl python3-pip python3-venv
+  apt-get install -y -qq curl git ca-certificates gnupg jq openssl python3-pip python3-venv
 
   # Wait for DNS + connectivity (LXC may not be fully online yet)
   for _ in $(seq 1 30); do
@@ -59,9 +59,16 @@ if [[ "${all_active}" -eq 0 ]] || ! command -v node >/dev/null 2>&1 \
     sleep 2
   done
 
-  if ! command -v node >/dev/null 2>&1 || (( "$(node -v | sed 's/[v.]/ /g' | awk '{print $1}')" < 22 )); then
-    log "installing Node.js 22"
-    curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
+  if ! command -v node >/dev/null 2>&1 || (( "$(node -v | sed 's/[v.]/ /g' | awk '{print $1}')" < NODE_MAJOR_VERSION )); then
+    log "installing Node.js ${NODE_MAJOR_VERSION}"
+    install -m 0755 -d /etc/apt/keyrings
+    curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key -o /tmp/nodesource-repo.gpg.key
+    gpg --dearmor --yes -o /etc/apt/keyrings/nodesource.gpg /tmp/nodesource-repo.gpg.key
+    chmod a+r /etc/apt/keyrings/nodesource.gpg
+    rm -f /tmp/nodesource-repo.gpg.key
+    echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_${NODE_MAJOR_VERSION}.x nodistro main" \
+      > /etc/apt/sources.list.d/nodesource.list
+    apt-get update -qq
     apt-get install -y -qq nodejs
   fi
 

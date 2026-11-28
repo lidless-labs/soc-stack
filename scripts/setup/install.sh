@@ -510,7 +510,17 @@ install_component() {
 
     if [[ -f "$script_path" && -s "$script_path" ]]; then
       pct push "$vmid" "$script_path" "/tmp/${comp}.sh" &>/dev/null
-      pct exec "$vmid" -- bash "/tmp/${comp}.sh" &>> "$LOG_FILE" || true
+      if [[ "$comp" == "dashboards" ]]; then
+        local nodejs_path="${TEMP_DIR}/nodejs.sh"
+        wget -qO "$nodejs_path" "${REPO_URL}/scripts/lib/nodejs.sh" 2>/dev/null || true
+        if [[ -f "$nodejs_path" && -s "$nodejs_path" ]]; then
+          # shellcheck disable=SC1090
+          source "$nodejs_path"
+          pct exec "$vmid" -- env NODE_MAJOR_VERSION="$NODE_MAJOR_VERSION" bash "/tmp/${comp}.sh" &>> "$LOG_FILE" || true
+        fi
+      else
+        pct exec "$vmid" -- bash "/tmp/${comp}.sh" &>> "$LOG_FILE" || true
+      fi
     fi
   fi
 
@@ -771,8 +781,14 @@ BANNER
       local dash_script="${TEMP_DIR}/dashboards.sh"
       wget -qO "$dash_script" "${REPO_URL}/scripts/setup/components/dashboards.sh" 2>/dev/null || true
       if [[ -f "$dash_script" && -s "$dash_script" ]]; then
+        local nodejs_path="${TEMP_DIR}/nodejs.sh"
+        wget -qO "$nodejs_path" "${REPO_URL}/scripts/lib/nodejs.sh" 2>/dev/null || true
+        if [[ -f "$nodejs_path" && -s "$nodejs_path" ]]; then
+          # shellcheck disable=SC1090
+          source "$nodejs_path"
+        fi
         pct push "$dash_vmid" "$dash_script" "/tmp/dashboards.sh" &>/dev/null
-        pct exec "$dash_vmid" -- bash "/tmp/dashboards.sh" &>> "$LOG_FILE" || true
+        pct exec "$dash_vmid" -- env NODE_MAJOR_VERSION="$NODE_MAJOR_VERSION" bash "/tmp/dashboards.sh" &>> "$LOG_FILE" || true
       fi
 
       # Wire Zeek log access if Zeek container exists

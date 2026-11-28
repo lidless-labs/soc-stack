@@ -50,13 +50,20 @@ apt-get upgrade -y -qq &>/dev/null
 msg_ok "System updated"
 
 msg_info "Installing prerequisites"
-apt-get install -y -qq curl git nginx python3 python3-pip python3-venv &>/dev/null
+apt-get install -y -qq curl ca-certificates gnupg git nginx python3 python3-pip python3-venv &>/dev/null
 msg_ok "Prerequisites installed"
 
-# ── Install Node.js 20 ───────────────────────────────────────────────────────
-if ! command -v node &>/dev/null || [[ "$(node -v | cut -d. -f1 | tr -d v)" -lt 20 ]]; then
-  msg_info "Installing Node.js 20"
-  curl -fsSL https://deb.nodesource.com/setup_20.x | bash - &>/dev/null
+# ── Install the supported Node.js LTS ─────────────────────────────────────────
+if ! command -v node &>/dev/null || (( "$(node -v | cut -d. -f1 | tr -d v)" < NODE_MAJOR_VERSION )); then
+  msg_info "Installing Node.js ${NODE_MAJOR_VERSION}"
+  install -m 0755 -d /etc/apt/keyrings
+  curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key -o /tmp/nodesource-repo.gpg.key
+  gpg --dearmor --yes -o /etc/apt/keyrings/nodesource.gpg /tmp/nodesource-repo.gpg.key
+  chmod a+r /etc/apt/keyrings/nodesource.gpg
+  rm -f /tmp/nodesource-repo.gpg.key
+  echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_${NODE_MAJOR_VERSION}.x nodistro main" \
+    > /etc/apt/sources.list.d/nodesource.list
+  apt-get update -qq
   apt-get install -y -qq nodejs &>/dev/null
   msg_ok "Node.js $(node -v) installed"
 else

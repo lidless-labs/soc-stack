@@ -57,40 +57,28 @@ load helpers/load.bash
   done
 }
 
-@test "MCP installs Node 22 for missing and older Node, preserves 22 and newer" {
-  local node_setup version dependency_guard all_active
-  node_setup="$(sed -n '/^  if ! command -v node /,/^  fi$/p' "${REPO_ROOT}/scripts/components/mcp/deploy.sh")"
-  [[ -n "${node_setup}" ]]
-  dependency_guard="$(sed -n '/^if \[\[ "${all_active}" -eq 0 \]\]/,+1p' "${REPO_ROOT}/scripts/components/mcp/deploy.sh")"
-  [[ -n "${dependency_guard}" ]]
-  # Evaluate only the dependency guard with mocked commands, never deploy.sh.
-  command() {
-    if [[ "$*" == '-v node' ]]; then [[ "${version}" != missing ]]; else builtin command "$@"; fi
-  }
-  node() { printf '%s\n' "${version}"; }
-  curl() { printf 'setup-url %s\n' "$*" >&2; }
-  bash() { cat; }
-  apt-get() { printf 'apt-get %s\n' "$*"; }
-  log() { :; }
-  for version in missing v20.19.0 v21.7.3 v22.0.0 v24.0.0; do
-    run eval "${node_setup}"
-    [[ "${status}" -eq 0 ]]
-    case "${version}" in
-      missing|v20*|v21*)
-        [[ "${output}" == *'https://deb.nodesource.com/setup_22.x'* ]]
-        [[ "${output}" == *'apt-get install -y -qq nodejs'* ]] ;;
-      *) [[ -z "${output}" ]] ;;
-    esac
-    for all_active in 0 1; do
-      run eval "${dependency_guard}"$'\n''echo install-deps'$'\nfi'
-      [[ "${status}" -eq 0 ]]
-      if [[ "${all_active}" -eq 0 || "${version}" == missing || "${version}" == v20* || "${version}" == v21* ]]; then
-        [[ "${output}" == install-deps ]]
-      else
-        [[ -z "${output}" ]]
-      fi
-    done
+@test "MCP Node install upgrades missing and older versions through signed apt" {
+  local script="${REPO_ROOT}/scripts/components/mcp/deploy.sh"
+  grep -Fq '"$(node -v | sed' "${script}"
+  grep -Fq '< NODE_MAJOR_VERSION' "${script}"
+  grep -Fq 'apt-get install -y -qq nodejs' "${script}"
+  grep -Fq 'apt-get update -qq' "${script}"
+  grep -Fq 'gpg --dearmor' "${script}"
+  ! grep -Fq 'setup_' "${script}"
+}
+
+@test "Node deploy scripts use the shared major and signed NodeSource repository" {
+  local script
+  for script in \
+    "${REPO_ROOT}/scripts/components/mcp/deploy.sh" \
+    "${REPO_ROOT}/scripts/components/dashboards/deploy.sh"; do
+    [[ "$(grep -c 'NODE_MAJOR_VERSION' "${script}")" -gt 0 ]]
+    ! grep -Eq '(^|[^[:digit:]])(20|22)([^[:digit:]]|$)' "${script}"
+    ! grep -Fq '| bash' "${script}"
+    grep -Fq 'https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key' "${script}"
+    grep -Fq 'signed-by=/etc/apt/keyrings/nodesource.gpg' "${script}"
   done
+  [[ "$(grep -c '^NODE_MAJOR_VERSION=22$' "${REPO_ROOT}/scripts/lib/nodejs.sh")" -eq 1 ]]
 }
 
 @test "MCP existing clone resets origin to its pinned repository before fetch" {
