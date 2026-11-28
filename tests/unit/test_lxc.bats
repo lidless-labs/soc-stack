@@ -82,3 +82,13 @@ setup() {
   # Should have given up by ~4-6s, not waited the full default
   (( elapsed <= 8 ))
 }
+
+@test "lxc_push_script copies shared component helpers beside the remote entry point" {
+  local component_dir="${BATS_TEST_TMPDIR}/component"
+  mkdir -p "${component_dir}"
+  touch "${component_dir}/deploy.sh" "${component_dir}/servers.lib.sh"
+  export MOCK_PCT_CALLS_LOG="${BATS_TEST_TMPDIR}/pct-calls.log"
+  lxc_push_script 9999 "${component_dir}/deploy.sh" /tmp/mcp-deploy.sh
+  grep -Fq "pct push 9999 ${component_dir}/servers.lib.sh /tmp/servers.lib.sh" "${MOCK_PCT_CALLS_LOG}"
+  grep -Fq "pct push 9999 ${component_dir}/deploy.sh /tmp/mcp-deploy.sh" "${MOCK_PCT_CALLS_LOG}"
+}

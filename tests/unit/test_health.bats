@@ -162,3 +162,37 @@ setup() {
   assert_success
   assert_output "unhealthy"
 }
+
+@test "health passes custom state directory as one argument and verifies all deployed MCP units" {
+  export SOC_STATE_DIR="${BATS_TEST_TMPDIR}/custom state"
+  mkdir -p "${SOC_STATE_DIR}/state"
+  local count
+  # Execute the real verifier behind a harmless pct adapter, retaining argv boundaries.
+  lxc_exists() { return 0; }
+  lxc_running() { return 0; }
+  lxc_push_script() { return 0; }
+  pct() {
+    [[ "$#" == 6 && "$1" == exec && "$2" == 9999 && "$3" == -- && "$4" == bash ]]
+    [[ "$6" == "${SOC_STATE_DIR}" ]] || return 99
+    bash "${REPO_ROOT}/scripts/components/mcp/verify.sh" "$6"
+  }
+  systemctl() {
+    printf '%s\n' "$*" >> "${MOCK_PCT_CALLS_LOG}"
+    [[ "$*" != *soc-mcp-sophos.service* ]]
+  }
+  export -f systemctl
+  for count in 7 9; do
+    jq -n --argjson count "${count}" '{status:"deployed",lxc:{vmid:9999},
+      mcp_endpoints:(["wazuh","thehive","cortex","misp","zeek","suricata","mitre","rapid7","sophos"][:$count] | map({name:.}))}' > "${SOC_STATE_DIR}/state/mcp.json"
+    : > "${MOCK_PCT_CALLS_LOG}"
+    run --separate-stderr health_probe_component mcp
+    assert_success
+    if [[ "${count}" == 7 ]]; then
+      jq -e '.verify.status == "pass" and .observed_status == "healthy"' <<< "${output}"
+    else
+      # The optional disabled unit must make health unhealthy, even without opt-in env.
+      jq -e '.verify.status == "fail" and .observed_status == "unhealthy"' <<< "${output}"
+    fi
+    [[ "$(wc -l < "${MOCK_PCT_CALLS_LOG}")" -eq "${count}" ]]
+  done
+}

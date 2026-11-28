@@ -28,7 +28,7 @@
   <img src="https://shieldcn.dev/badge/TheHive_%2B_Cortex-Case_%2B_SOAR-f59e0b.svg" alt="TheHive and Cortex">
   <img src="https://shieldcn.dev/badge/MISP-Threat_Intel-7c3aed.svg" alt="MISP">
   <img src="https://shieldcn.dev/badge/Zeek_%2B_Suricata-NSM%2FIDS-2a5db0.svg" alt="Zeek and Suricata">
-  <img src="https://shieldcn.dev/badge/MCP-9_servers-555.svg" alt="MCP servers">
+  <img src="https://shieldcn.dev/badge/MCP-7_default_servers-555.svg" alt="MCP servers">
   <img src="https://shieldcn.dev/badge/Docker_Compose-stacks-2496ED.svg?logo=docker&logoColor=white" alt="Docker Compose stacks">
   <img src="https://shieldcn.dev/badge/Bash-installers-4EAA25.svg?logo=gnubash&logoColor=white" alt="Bash installers">
 </p>
@@ -48,7 +48,7 @@ SOC Stack is a self-hosted SOC lab builder for homelabs and security training. R
 - **MISP** for threat intelligence (IOC sharing, feeds, correlation)
 - **Zeek + Suricata** for network security monitoring and intrusion detection (NSM + IDS/IPS)
 - **Custom dashboards** (Bro Hunter + Playbook Forge) behind nginx
-- **9 MCP servers** so an AI agent can query Wazuh, TheHive, Cortex, MISP, Zeek, Suricata, MITRE ATT&CK, Rapid7, and Sophos over a single MCP config
+- **7 default MCP servers** so an AI agent can query Wazuh, TheHive, Cortex, MISP, Zeek, Suricata, and MITRE ATT&CK over a single MCP config; archived Rapid7 and Sophos integrations are opt-in
 
 Every tool runs in its own dedicated, unprivileged LXC. The orchestrator handles VMID allocation, network setup, idempotency, secret generation, and cross-component integration wiring. The whole run is non-interactive by default and emits structured JSON, so a person or an agent can replicate the same lab on demand.
 
@@ -110,7 +110,9 @@ Re-run the same command with `--force` to redeploy a completed component, or wit
 | **misp** | MISP, MariaDB 10.11, Redis 7, misp-modules | 1 vCPU, 2 GB RAM, 20 GB | 443 |
 | **zeek-suricata** | Zeek (NSM), Suricata (IDS/IPS) | 1 vCPU, 2 GB RAM, 20 GB | 47760 |
 | **dashboards** | Bro Hunter + Playbook Forge behind nginx | 1 vCPU, 1 GB RAM, 10 GB | 80, 5174, 5177 |
-| **mcp** | 9 MCP servers (wazuh, thehive, cortex, misp, zeek, suricata, mitre, rapid7, sophos) wrapped as SSE via `mcp-proxy` | 1 vCPU, 1 GB RAM, 10 GB | 3001-3009 |
+| **mcp** | 7 default MCP servers (wazuh, thehive, cortex, misp, zeek, suricata, mitre); 2 archived opt-in servers (rapid7, sophos) wrapped as SSE via `mcp-proxy` | 1 vCPU, 1 GB RAM, 10 GB | 3001-3007 (opt-in: also 3008-3009) |
+
+Rapid7 and Sophos are skipped by default because their upstream repositories are archived and will not receive fixes. To deploy all nine servers, pass `SOC_MCP_EXTRA_SERVERS=1` to the installer, for example `sudo env SOC_MCP_EXTRA_SERVERS=1 bash install.sh --components mcp`. The deploy output warns about the archived repositories. Defaults use SSE ports 3001-3007; opt-in adds 3008 (Rapid7) and 3009 (Sophos). Endpoint state records the deployed set for verification and integration. Existing deployed components are skipped; use `--force` to change the selection on a rerun. Redeploying with `SOC_MCP_EXTRA_SERVERS=0` stops and disables previously installed Rapid7 and Sophos services, retaining their files and saved credentials for later opt-in.
 
 Each component runs in its own dedicated LXC. Components can be deployed independently or together. The orchestrator handles VMID allocation, network setup, idempotency, and cross-component integration wiring.
 
@@ -225,7 +227,7 @@ soc-stack/
 │       ├── misp/
 │       ├── zeek-suricata/
 │       ├── dashboards/
-│       └── mcp/                # 9 MCP servers + mcp-proxy SSE bridge
+│       └── mcp/                # 7 default + 2 opt-in MCP servers + mcp-proxy SSE bridge
 ├── tests/
 │   ├── unit/                   # bats unit tests, mocked Proxmox binaries
 │   └── integration/            # per-component + cross-component assertions
@@ -241,7 +243,7 @@ soc-stack/
 ├── playbooks/                  # incident response playbooks
 ├── cases/                      # case study evidence
 └── mcp-servers/
-    └── README.md               # docs for the 9 bundled MCP servers
+    └── README.md               # docs for the 7 default + 2 opt-in MCP servers
 ```
 
 ## How it works
