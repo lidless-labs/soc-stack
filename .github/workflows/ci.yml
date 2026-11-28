@@ -27,6 +27,9 @@ on:
     branches: [main]
     tags: ["v*.*.*"]
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -36,7 +39,7 @@ jobs:
     name: Shellcheck
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install shellcheck
         run: sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
       - name: Shellcheck all bash
@@ -52,7 +55,7 @@ jobs:
     name: Bats unit tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           submodules: recursive
       - name: Install jq
@@ -64,7 +67,7 @@ jobs:
     name: Component manifest validation
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install jq
         run: sudo apt-get install -y -qq jq
       - name: Validate every component manifest is parseable JSON (after stripping comments)
@@ -87,7 +90,7 @@ jobs:
     # Host integrations require a dedicated self-hosted test runner, so normal
     # push and PR CI stays on hosted runners and these checks run on demand.
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Deploy + assert ${{ github.event.inputs.component }}
         run: bash tests/integration/ci-helpers/boot-test-env.sh "${{ github.event.inputs.component }}"
       - name: Tear down
@@ -103,7 +106,7 @@ jobs:
       group: soc-stack-integration
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Deploy full stack + 5 cross-component integrations
         run: bash tests/integration/ci-helpers/boot-test-env.sh all
       - name: Tear down
