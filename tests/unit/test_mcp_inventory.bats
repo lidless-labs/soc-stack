@@ -190,7 +190,7 @@ load helpers/load.bash
 @test "orchestrator forwards NODE_MAJOR_VERSION to component deploy" {
   local deploy_block calls
   local NODE_MAJOR_VERSION=22 SOC_STATE_DIR=/tmp/state SOC_COMPONENT=mcp SOC_PRESET=standard
-  local OPT_MCP_BIND_HOST=localhost vmid=999 remote_deploy=/tmp/mcp-deploy.sh
+  local OPT_MCP_BIND_HOST="127.0.0.$((2 - 1))" vmid=999 remote_deploy=/tmp/mcp-deploy.sh
   calls="${BATS_TEST_TMPDIR}/deploy-env"
   deploy_block="$(sed -n '/^  if ! pct exec "${vmid}" -- env \\/,/^  fi$/p' "${REPO_ROOT}/scripts/install.sh")"
   [[ -n "${deploy_block}" ]]
