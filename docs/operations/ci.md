@@ -2,13 +2,18 @@
 <!-- content-guard: allow pii/home-path file -->
 # CI setup
 
-soc-stack's CI runs in three layers:
+soc-stack's CI runs in four layers:
 
 | Layer | Where | Trigger | Catches |
 |---|---|---|---|
-| Shellcheck + bashate | GitHub Actions (ubuntu-latest) | every PR | syntax, unquoted vars, missing `set -euo pipefail` |
-| Bats unit tests (mocked `pct`/`qm`/`docker`) | GitHub Actions (ubuntu-latest) | every PR | shared lib logic, state machine, JSON schemas |
-| Integration tests on real LXCs | Self-hosted runner LXC on a test Proxmox host | every PR + merge to main | end-to-end |
+| Shellcheck | GitHub Actions (ubuntu-latest) | pushes to main, release tags and PRs (skipped for docs-only changes); also gates manual integration runs | syntax, unquoted vars, missing `set -euo pipefail` |
+| Bats unit tests (mocked `pct`/`qm`/`docker`) | GitHub Actions (ubuntu-latest) | pushes to main, release tags and PRs (skipped for docs-only changes); also gates manual integration runs | shared lib logic, state machine, JSON schemas |
+| Component manifest validation | GitHub Actions (ubuntu-latest) | pushes to main, release tags and PRs (skipped for docs-only changes); also gates manual integration runs | every component manifest parses as JSON |
+| Integration tests on real LXCs | Self-hosted runner LXC on a test Proxmox host | manual `workflow_dispatch` only | end-to-end |
+
+## Action pins and updates
+
+CI grants every job only `contents: read` and pins each external action to a full commit SHA with its release tag in a trailing comment. Dependabot checks the GitHub Actions ecosystem weekly and proposes updates to these pins. Before merging an update, resolve the tag in the action's upstream repository, peel annotated tags to their commit, confirm the SHA and version comment match, and run `./scripts/verify` and `actionlint`. Hosted checks must pass; self-hosted integration jobs remain manual (`workflow_dispatch`) only.
 
 ## First-time runner setup
 
