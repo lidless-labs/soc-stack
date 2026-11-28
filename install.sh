@@ -10,7 +10,7 @@
 
 set -euo pipefail
 
-REPO_URL="${SOC_STACK_REPO_URL:-https://github.com/solomonneas/soc-stack.git}"
+REPO_URL="${SOC_STACK_REPO_URL:-https://github.com/lidless-labs/soc-stack.git}"
 REPO_REF="${SOC_STACK_REPO_REF:-main}"
 LOCAL_CACHE="/var/lib/soc-stack/repo"
 
