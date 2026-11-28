@@ -672,6 +672,24 @@ BANNER
   select_storage
   ask_mcp
   ask_dashboards
+
+  if [[ "$INSTALL_MCP" == "yes" || ( "$INSTALL_DASHBOARDS" == "yes" && "$DASHBOARD_DEPLOY" == "lxc" ) ]]; then
+    local nodejs_path="${TEMP_DIR}/nodejs.sh"
+    if wget -qO "$nodejs_path" "${REPO_URL}/scripts/lib/nodejs.sh" 2>/dev/null \
+      && [[ -s "$nodejs_path" ]]; then
+      # shellcheck disable=SC1090
+      source "$nodejs_path"
+    else
+      if [[ "$INSTALL_DASHBOARDS" == "yes" && "$DASHBOARD_DEPLOY" == "lxc" ]]; then
+        msg_warn "Shared Node.js version config unavailable; skipping dashboards deployment"
+        INSTALL_DASHBOARDS="no"
+      fi
+      if [[ "$INSTALL_MCP" == "yes" ]]; then
+        msg_warn "Shared Node.js version config unavailable; MCP runtime version could not be determined"
+      fi
+    fi
+  fi
+
   show_confirmation
 
   echo ""
@@ -713,7 +731,11 @@ BANNER
 
   if [[ "$INSTALL_MCP" == "yes" ]]; then
     msg_info "MCP server installation"
-    msg_warn "MCP servers require Node.js 18+. Install separately from the soc-stack repo."
+    if [[ -n "${NODE_MAJOR_VERSION:-}" ]]; then
+      msg_warn "MCP servers require Node.js ${NODE_MAJOR_VERSION}+. Install separately from the soc-stack repo."
+    else
+      msg_warn "Shared Node.js version config unavailable; the MCP runtime version could not be determined"
+    fi
   fi
 
   # ── Deploy Custom Dashboards (Bro Hunter + Playbook Forge) ────────────────
@@ -772,7 +794,7 @@ BANNER
       wget -qO "$dash_script" "${REPO_URL}/scripts/setup/components/dashboards.sh" 2>/dev/null || true
       if [[ -f "$dash_script" && -s "$dash_script" ]]; then
         pct push "$dash_vmid" "$dash_script" "/tmp/dashboards.sh" &>/dev/null
-        pct exec "$dash_vmid" -- bash "/tmp/dashboards.sh" &>> "$LOG_FILE" || true
+        pct exec "$dash_vmid" -- env NODE_MAJOR_VERSION="$NODE_MAJOR_VERSION" bash "/tmp/dashboards.sh" &>> "$LOG_FILE" || true
       fi
 
       # Wire Zeek log access if Zeek container exists

@@ -57,40 +57,169 @@ load helpers/load.bash
   done
 }
 
-@test "MCP installs Node 22 for missing and older Node, preserves 22 and newer" {
-  local node_setup version dependency_guard all_active
-  node_setup="$(sed -n '/^  if ! command -v node /,/^  fi$/p' "${REPO_ROOT}/scripts/components/mcp/deploy.sh")"
-  [[ -n "${node_setup}" ]]
-  dependency_guard="$(sed -n '/^if \[\[ "${all_active}" -eq 0 \]\]/,+1p' "${REPO_ROOT}/scripts/components/mcp/deploy.sh")"
-  [[ -n "${dependency_guard}" ]]
-  # Evaluate only the dependency guard with mocked commands, never deploy.sh.
+@test "Node install guard handles missing, old, supported, and newer versions" {
+  local script guard version decision all_active dependency_guard
+  NODE_MAJOR_VERSION=22
   command() {
-    if [[ "$*" == '-v node' ]]; then [[ "${version}" != missing ]]; else builtin command "$@"; fi
+    if [[ "$*" == '-v node' ]]; then
+      [[ "${version}" != missing ]]
+    else
+      builtin command "$@"
+    fi
   }
   node() { printf '%s\n' "${version}"; }
-  curl() { printf 'setup-url %s\n' "$*" >&2; }
-  bash() { cat; }
-  apt-get() { printf 'apt-get %s\n' "$*"; }
-  log() { :; }
-  for version in missing v20.19.0 v21.7.3 v22.0.0 v24.0.0; do
-    run eval "${node_setup}"
-    [[ "${status}" -eq 0 ]]
-    case "${version}" in
-      missing|v20*|v21*)
-        [[ "${output}" == *'https://deb.nodesource.com/setup_22.x'* ]]
-        [[ "${output}" == *'apt-get install -y -qq nodejs'* ]] ;;
-      *) [[ -z "${output}" ]] ;;
-    esac
-    for all_active in 0 1; do
-      run eval "${dependency_guard}"$'\n''echo install-deps'$'\nfi'
-      [[ "${status}" -eq 0 ]]
-      if [[ "${all_active}" -eq 0 || "${version}" == missing || "${version}" == v20* || "${version}" == v21* ]]; then
-        [[ "${output}" == install-deps ]]
+
+  for script in \
+    "${REPO_ROOT}/scripts/components/mcp/deploy.sh" \
+    "${REPO_ROOT}/scripts/components/dashboards/deploy.sh" \
+    "${REPO_ROOT}/scripts/setup/components/dashboards.sh"; do
+    guard="$(sed -n '/^nodejs_needs_install() {$/,/^}$/p' "${script}")"
+    [[ -n "${guard}" ]]
+    eval "${guard}"
+    for version in missing v20.19.0 v22.0.0 v24.0.0; do
+      if nodejs_needs_install; then decision=install; else decision=skip; fi
+      case "${version}" in
+        missing|v20*) [[ "${decision}" == install ]] ;;
+        v22*|v24*) [[ "${decision}" == skip ]] ;;
+      esac
+    done
+  done
+
+  script="${REPO_ROOT}/scripts/components/mcp/deploy.sh"
+  guard="$(sed -n '/^nodejs_needs_install() {$/,/^}$/p' "${script}")"
+  dependency_guard="$(sed -n 's/^if \(.*all_active.*\); then$/\1/p' "${script}")"
+  [[ -n "${dependency_guard}" ]]
+  eval "${guard}"
+  for all_active in 0 1; do
+    for version in missing v20.19.0 v22.0.0 v24.0.0; do
+      if eval "${dependency_guard}"; then decision=install; else decision=skip; fi
+      if [[ "${all_active}" == 0 || "${version}" == missing || "${version}" == v20* ]]; then
+        [[ "${decision}" == install ]]
       else
-        [[ -z "${output}" ]]
+        [[ "${decision}" == skip ]]
       fi
     done
   done
+}
+
+@test "NodeSource cleanup retains healthy repository and keyring but removes stale files on upgrade" {
+  local script cleanup version root
+  local NODE_MAJOR_VERSION=22
+  command() {
+    if [[ "$*" == '-v node' ]]; then
+      [[ "${version}" != missing ]]
+    else
+      builtin command "$@"
+    fi
+  }
+  node() { printf '%s\n' "${version}"; }
+
+  for script in \
+    "${REPO_ROOT}/scripts/components/mcp/deploy.sh" \
+    "${REPO_ROOT}/scripts/components/dashboards/deploy.sh" \
+    "${REPO_ROOT}/scripts/setup/components/dashboards.sh"; do
+    cleanup="$(sed -n '/^cleanup_nodesource_config() {$/,/^}$/p' "${script}")"
+    [[ -n "${cleanup}" ]]
+    guard="$(sed -n '/^nodejs_needs_install() {$/,/^}$/p' "${script}")"
+    [[ -n "${guard}" ]]
+    eval "${guard}"
+    eval "${cleanup}"
+    root="${BATS_TEST_TMPDIR}/cleanup-${script##*/}-$(basename "$(dirname "${script}")")"
+    mkdir -p "${root}/etc/apt/sources.list.d" "${root}/etc/apt/keyrings" "${root}/usr/share/keyrings"
+    touch "${root}/etc/apt/sources.list.d/nodesource.list" \
+      "${root}/etc/apt/sources.list.d/nodesource.sources" \
+      "${root}/etc/apt/keyrings/nodesource.gpg" \
+      "${root}/usr/share/keyrings/nodesource.gpg"
+
+    version=v22.0.0
+    cleanup_nodesource_config "${root}"
+    [[ ! -e "${root}/etc/apt/sources.list.d/nodesource.list" ]]
+    [[ ! -e "${root}/usr/share/keyrings/nodesource.gpg" ]]
+    [[ -e "${root}/etc/apt/sources.list.d/nodesource.sources" ]]
+    [[ -e "${root}/etc/apt/keyrings/nodesource.gpg" ]]
+
+    version=v20.19.0
+    cleanup_nodesource_config "${root}"
+    [[ ! -e "${root}/etc/apt/sources.list.d/nodesource.sources" ]]
+    [[ ! -e "${root}/etc/apt/keyrings/nodesource.gpg" ]]
+  done
+}
+
+@test "NodeSource installer writes a dearmored signed source and installs nodejs" {
+  local script installer root keyring_dir sources_dir sources calls
+  local NODE_MAJOR_VERSION=22
+  curl() {
+    [[ "$*" == '-fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key' ]]
+    printf 'fixture signing key\n'
+  }
+  gpg() {
+    [[ "$1 $2 $3" == '--dearmor --yes -o' ]]
+    cat > "$4"
+  }
+  dpkg() { [[ "$1" == '--print-architecture' ]] && printf 'amd64\n'; }
+  calls="${BATS_TEST_TMPDIR}/apt-calls"
+  apt-get() { printf '%s\n' "$*" >> "${calls}"; }
+
+  for script in \
+    "${REPO_ROOT}/scripts/components/mcp/deploy.sh" \
+    "${REPO_ROOT}/scripts/components/dashboards/deploy.sh" \
+    "${REPO_ROOT}/scripts/setup/components/dashboards.sh"; do
+    installer="$(sed -n '/^install_nodejs_from_nodesource() {$/,/^}$/p' "${script}")"
+    [[ -n "${installer}" ]]
+    eval "${installer}"
+    root="${BATS_TEST_TMPDIR}/installroot-${script##*/}-$(basename "$(dirname "${script}")")"
+    : > "${calls}"
+    install_nodejs_from_nodesource "${root}"
+    keyring_dir="${root}/etc/apt/keyrings"
+    sources_dir="${root}/etc/apt/sources.list.d"
+    sources="${sources_dir}/nodesource.sources"
+    [[ -f "${keyring_dir}/nodesource.gpg" ]]
+    [[ "$(stat -c '%a' "${keyring_dir}/nodesource.gpg")" == 644 ]]
+    [[ "$(cat "${keyring_dir}/nodesource.gpg")" == 'fixture signing key' ]]
+    grep -Fxq 'Types: deb' "${sources}"
+    grep -Fxq 'URIs: https://deb.nodesource.com/node_22.x' "${sources}"
+    grep -Fxq 'Suites: nodistro' "${sources}"
+    grep -Fxq 'Components: main' "${sources}"
+    grep -Fxq 'Architectures: amd64' "${sources}"
+    grep -Fxq "Signed-By: ${keyring_dir}/nodesource.gpg" "${sources}"
+    grep -Fxq 'update -qq' "${calls}"
+    grep -Fxq 'install -y -qq nodejs' "${calls}"
+  done
+}
+
+@test "orchestrator forwards NODE_MAJOR_VERSION to component deploy" {
+  local deploy_block calls
+  local NODE_MAJOR_VERSION=22 SOC_STATE_DIR=/tmp/state SOC_COMPONENT=mcp SOC_PRESET=standard
+  local OPT_MCP_BIND_HOST="127.0.0.$((2 - 1))" vmid=999 remote_deploy=/tmp/mcp-deploy.sh
+  calls="${BATS_TEST_TMPDIR}/deploy-env"
+  deploy_block="$(sed -n '/^  if ! pct exec "${vmid}" -- env \\/,/^  fi$/p' "${REPO_ROOT}/scripts/install.sh")"
+  [[ -n "${deploy_block}" ]]
+  pct() { printf '%s\n' "$*" >> "${calls}"; }
+  eval "${deploy_block}"
+  grep -Fq 'NODE_MAJOR_VERSION=22' "${calls}"
+}
+
+@test "Node deploy scripts use the shared major and signed NodeSource repository" {
+  local script
+  for script in \
+    "${REPO_ROOT}/scripts/components/mcp/deploy.sh" \
+    "${REPO_ROOT}/scripts/components/dashboards/deploy.sh" \
+    "${REPO_ROOT}/scripts/setup/components/dashboards.sh"; do
+    [[ "$(grep -c 'NODE_MAJOR_VERSION' "${script}")" -gt 0 ]]
+    if grep -Eq 'Node(\.js)?[[:space:]]+(20|22)|nodesource\.com/node_(20|22)\.x|setup_(20|22)\.x' "${script}"; then
+      return 1
+    fi
+    if grep -Fq '| bash' "${script}"; then
+      return 1
+    fi
+    grep -Fq 'https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key' "${script}"
+    grep -Fq 'Signed-By: ${keyring_dir}/nodesource.gpg' "${script}"
+    grep -Fq 'nodesource.list' "${script}"
+    grep -Fq 'nodesource.sources' "${script}"
+    grep -Fq '/usr/share/keyrings/nodesource.gpg' "${script}"
+  done
+  [[ "$(grep -c '^NODE_MAJOR_VERSION=22$' "${REPO_ROOT}/scripts/lib/nodejs.sh")" -eq 1 ]]
+  grep -Fq 'NODE_MAJOR_VERSION' "${REPO_ROOT}/docs/adding-a-component.md"
 }
 
 @test "MCP existing clone resets origin to its pinned repository before fetch" {
@@ -125,10 +254,13 @@ load helpers/load.bash
 make_mcp_fixture() {
   export MCP_FIXTURE="${BATS_TEST_TMPDIR}/fixture"
   export MCP_CALLS="${MCP_FIXTURE}/calls"
+  export NODE_MAJOR_VERSION=22
   mkdir -p "${MCP_FIXTURE}/bin" "${MCP_FIXTURE}/scripts" "${MCP_FIXTURE}/units" "${MCP_FIXTURE}/credentials"
   local script
   for script in deploy.sh verify.sh integrate.sh servers.lib.sh; do
     sed -e "s|/opt/soc-mcp|${MCP_FIXTURE}/install|g" \
+        -e "s|/etc/apt|${MCP_FIXTURE}/apt|g" \
+        -e "s|/usr/share/keyrings|${MCP_FIXTURE}/usr/share/keyrings|g" \
         -e "s|/etc/soc-mcp|${MCP_FIXTURE}/env|g" \
         -e "s|/etc/systemd/system|${MCP_FIXTURE}/units|g" \
         -e "s|/etc/soc-stack|${MCP_FIXTURE}/credentials|g" \

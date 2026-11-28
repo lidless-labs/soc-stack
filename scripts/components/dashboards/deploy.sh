@@ -8,11 +8,13 @@
 #   SOC_COMPONENT        - "dashboards"
 #   SOC_PRESET           - informational
 #   SOC_NON_INTERACTIVE  - "1"
+#   NODE_MAJOR_VERSION   - Node.js major version from scripts/lib/nodejs.sh
 #
 # On success: writes ${SOC_STATE_DIR}/state/dashboards.json with status=deployed
 # On failure: writes ${SOC_STATE_DIR}/state/dashboards.json with status=failed + error
 
 set -euo pipefail
+: "${NODE_MAJOR_VERSION:?NODE_MAJOR_VERSION must be supplied by the orchestrator}"
 
 : "${SOC_STATE_DIR:?SOC_STATE_DIR must be set}"
 : "${SOC_COMPONENT:=dashboards}"
@@ -31,6 +33,46 @@ write_failed() {
 }
 
 trap 'write_failed "aborted on line $LINENO"' ERR
+
+nodejs_needs_install() {
+  if ! command -v node >/dev/null 2>&1; then
+    return 0
+  fi
+  local installed_major
+  installed_major="$(node -v | cut -d. -f1 | tr -d v)"
+  (( installed_major < NODE_MAJOR_VERSION ))
+}
+
+cleanup_nodesource_config() {
+  local apt_root="${1:-}"
+  rm -f "${apt_root}/etc/apt/sources.list.d/nodesource.list" \
+    "${apt_root}/usr/share/keyrings/nodesource.gpg"
+  if nodejs_needs_install; then
+    rm -f "${apt_root}/etc/apt/sources.list.d/nodesource.sources" \
+      "${apt_root}/etc/apt/keyrings/nodesource.gpg"
+  fi
+}
+
+install_nodejs_from_nodesource() {
+  local apt_root="${1:-}"
+  local keyring_dir="${apt_root}/etc/apt/keyrings"
+  local sources_dir="${apt_root}/etc/apt/sources.list.d"
+  rm -f "${sources_dir}/nodesource.sources" "${keyring_dir}/nodesource.gpg"
+  install -m 0755 -d "${keyring_dir}" "${sources_dir}"
+  curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key \
+    | gpg --dearmor --yes -o "${keyring_dir}/nodesource.gpg"
+  chmod a+r "${keyring_dir}/nodesource.gpg"
+  cat > "${sources_dir}/nodesource.sources" <<EOF
+Types: deb
+URIs: https://deb.nodesource.com/node_${NODE_MAJOR_VERSION}.x
+Suites: nodistro
+Components: main
+Architectures: $(dpkg --print-architecture)
+Signed-By: ${keyring_dir}/nodesource.gpg
+EOF
+  apt-get update -qq
+  apt-get install -y -qq nodejs
+}
 
 # Repo + path constants
 BROHUNTER_REPO="https://github.com/solomonneas/bro-hunter.git"
@@ -64,15 +106,15 @@ if systemctl is-active --quiet s3-bro-hunter 2>/dev/null \
 fi
 
 export DEBIAN_FRONTEND=noninteractive
+cleanup_nodesource_config
 log "updating apt"
 apt-get update -qq
-apt-get install -y -qq nginx git python3-venv curl jq
+apt-get install -y -qq nginx git python3-venv curl ca-certificates gnupg jq
 
-# Install Node 20 from NodeSource if not already present or too old
-if ! command -v node >/dev/null 2>&1 || [[ "$(node -v | cut -d. -f1 | tr -d v)" -lt 20 ]]; then
-  log "installing Node.js 20 from NodeSource"
-  curl -fsSL https://deb.nodesource.com/setup_20.x | bash -
-  apt-get install -y -qq nodejs
+# Install the shared Node.js LTS from NodeSource if missing or too old
+if nodejs_needs_install; then
+  log "installing Node.js ${NODE_MAJOR_VERSION} from NodeSource"
+  install_nodejs_from_nodesource
 fi
 log "node $(node -v), npm $(npm -v)"
 

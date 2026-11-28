@@ -23,6 +23,7 @@ All notable changes to soc-stack are documented in this file. Format follows [Ke
 - Bats coverage for the exit-code contract, integration state tracking, and IP allocation bounds (105 unit tests)
 
 ### Fixed
+- Node.js 22 installs use the shared major and signed NodeSource apt repository; reruns preserve a healthy repository config, while upgrades remove stale NodeSource entries and keys.
 - MCP opt-out stops and disables previously deployed Rapid7 and Sophos units; integration assertions and health verification use deployed endpoints, and missing MCP state fails visibly. The manifest includes optional ports 3008 and 3009.
 - MCP inventory clones the seven moved servers from `lidless-labs` at default-branch commits verified on 2026-11-28; Bats guards canonical URLs and full commit pins. README links use the canonical owner.
 - Component container images are pinned by registry digest; mcp-proxy uses an exact verified wheel without upgrading pip, and the Wazuh 4.9 installer is checksum-checked before execution. Proxy service units use the effective `--host`/`--port` options. Offline regressions reject floating artifacts and tampered downloads; `docs/operations/artifact-pins.md` records provenance and pin updates.

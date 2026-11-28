@@ -10,6 +10,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC2034
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 LIB_DIR="${SCRIPT_DIR}/lib"
+. "${LIB_DIR}/nodejs.sh"
 # shellcheck disable=SC2034
 COMPONENTS_DIR="${SCRIPT_DIR}/components"
 
@@ -654,6 +655,7 @@ deploy_one() {
       SOC_PRESET="${preset}" \
       SOC_NON_INTERACTIVE=1 \
       SOC_MCP_BIND_HOST="${OPT_MCP_BIND_HOST}" \
+      NODE_MAJOR_VERSION="${NODE_MAJOR_VERSION}" \
       SOC_MCP_EXTRA_SERVERS="${SOC_MCP_EXTRA_SERVERS:-0}" \
       bash "${remote_deploy}"; then
     msg_error "${component} deploy.sh failed"

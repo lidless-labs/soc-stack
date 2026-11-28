@@ -64,6 +64,7 @@ The orchestrator pushes this script into the freshly created LXC and runs it wit
 - `SOC_COMPONENT` - the component name
 - `SOC_PRESET` - minimal | standard | production
 - `SOC_NON_INTERACTIVE=1`
+- `NODE_MAJOR_VERSION` - Node.js major version for components that install a Node.js runtime (currently 22)
 
 Rules:
 
