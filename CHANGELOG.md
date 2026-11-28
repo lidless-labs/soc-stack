@@ -23,6 +23,7 @@ All notable changes to soc-stack are documented in this file. Format follows [Ke
 - Bats coverage for the exit-code contract, integration state tracking, and IP allocation bounds (105 unit tests)
 
 ### Fixed
+- Component container images are pinned by registry digest; mcp-proxy uses an exact verified wheel without upgrading pip, and the Wazuh 4.9 installer is checksum-checked before execution. Proxy service units use the effective `--host`/`--port` options. Offline regressions reject floating artifacts and tampered downloads; `docs/operations/artifact-pins.md` records provenance and pin updates.
 - Unified installer resolves Ubuntu 22.04 templates once per deployment plan, tolerates storage without template content, detects index refresh failures reported on stderr, selects the newest supported archive with zst preferred on equal versions, and records affected components as failed in result JSON.
 - Exit-code contract: integration failures now produce exit 4/5 as documented; `integration.status` is tracked per component
 - `allocate_ip` bounds-checks the last octet instead of emitting invalid addresses

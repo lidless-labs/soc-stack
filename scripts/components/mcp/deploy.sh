@@ -8,6 +8,10 @@ set -euo pipefail
 STATE_FILE="${SOC_STATE_DIR}/state/${SOC_COMPONENT}.json"
 SECRETS_DIR="${SOC_STATE_DIR}/secrets"
 INSTALL_DIR="/opt/soc-mcp"
+# PyPI release wheel, Python >=3.10, platform-independent. Verified 2026-11-28.
+# Use --host/--port; deprecated SSE aliases are ineffective in this release.
+readonly MCP_PROXY_VERSION="0.15.0"
+readonly MCP_PROXY_SHA256="615d6bce70e20beb26de5d3a9caa5ceca70148b6962cb88fb800866f83b00b7a"
 mkdir -p "${SOC_STATE_DIR}/state" "${SECRETS_DIR}" "${INSTALL_DIR}"
 chmod 700 "${SECRETS_DIR}" 2>/dev/null || true
 
@@ -69,8 +73,18 @@ if [[ "${all_active}" -eq 0 ]]; then
   if [[ ! -x /usr/local/bin/mcp-proxy ]]; then
     log "installing mcp-proxy (stdio <-> SSE bridge) into /opt/mcp-proxy venv"
     python3 -m venv /opt/mcp-proxy
-    /opt/mcp-proxy/bin/pip install --quiet --upgrade pip
-    /opt/mcp-proxy/bin/pip install --quiet mcp-proxy
+    proxy_tmp="$(mktemp -d)"
+    # Download one exact wheel without executing package code, then verify before
+    # pip installs it or resolves dependencies. Never upgrade pip implicitly.
+    /opt/mcp-proxy/bin/pip download --quiet --no-deps --only-binary=:all: \
+      --dest "${proxy_tmp}" "mcp-proxy==${MCP_PROXY_VERSION}"
+    proxy_wheel="${proxy_tmp}/mcp_proxy-${MCP_PROXY_VERSION}-py3-none-any.whl"
+    if ! printf '%s  %s\n' "${MCP_PROXY_SHA256}" "${proxy_wheel}" | sha256sum --check --status; then
+      rm -rf "${proxy_tmp}"
+      write_failed "mcp-proxy ${MCP_PROXY_VERSION} SHA-256 mismatch; refusing installation"
+    fi
+    /opt/mcp-proxy/bin/pip install --quiet "${proxy_wheel}" "mcp-proxy==${MCP_PROXY_VERSION}"
+    rm -rf "${proxy_tmp}"
     ln -sf /opt/mcp-proxy/bin/mcp-proxy /usr/local/bin/mcp-proxy
   fi
 fi
@@ -144,7 +158,7 @@ After=network.target
 Type=simple
 EnvironmentFile=${env_file}
 WorkingDirectory=${dest}
-ExecStart=/usr/local/bin/mcp-proxy --sse-port \${PORT} --sse-host ${SOC_MCP_BIND_HOST} -- /usr/bin/node dist/index.js
+ExecStart=/usr/local/bin/mcp-proxy --port \${PORT} --host ${SOC_MCP_BIND_HOST} -- /usr/bin/node dist/index.js
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true

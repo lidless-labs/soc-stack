@@ -18,6 +18,13 @@ set -euo pipefail
 : "${SOC_STATE_DIR:?SOC_STATE_DIR must be set}"
 : "${SOC_COMPONENT:=wazuh}"
 
+# Wazuh 4.9.2 pin supplied by the operator on 2026-11-28.
+# The 4.9 URL can change across patches; reject changed bytes before execution.
+# Provenance: docs/operations/artifact-pins.md (not independently fetched in Cloud).
+readonly WAZUH_VERSION="4.9.2"
+readonly WAZUH_INSTALL_SHA256="0cf8e370cdfdd8187af16bff2bd1fd09741c02eccc00c9458b6a814c7990decc"
+readonly WAZUH_INSTALL_URL="https://packages.wazuh.com/4.9/wazuh-install.sh"
+
 STATE_FILE="${SOC_STATE_DIR}/state/${SOC_COMPONENT}.json"
 SECRETS_DIR="${SOC_STATE_DIR}/secrets"
 mkdir -p "${SOC_STATE_DIR}/state" "${SECRETS_DIR}"
@@ -82,7 +89,18 @@ apt-get install -y -qq curl wget gnupg jq
 
 log "Downloading Wazuh installer"
 cd /root
-curl -fsSLO https://packages.wazuh.com/4.9/wazuh-install.sh
+installer_tmp="$(mktemp -d)"
+installer="${installer_tmp}/wazuh-install.sh"
+curl -fsSL "${WAZUH_INSTALL_URL}" -o "${installer}"
+if ! printf '%s  %s\n' "${WAZUH_INSTALL_SHA256}" "${installer}" | sha256sum --check --status; then
+  rm -rf "${installer_tmp}"
+  write_failed "Wazuh ${WAZUH_VERSION} installer SHA-256 mismatch; refusing execution"
+fi
+# The assistant resolves config.yml and its generated tar beside its script.
+# Keep that original working-directory layout after checking the private download.
+mv -- "${installer}" ./wazuh-install.sh
+rm -rf "${installer_tmp}"
+installer="./wazuh-install.sh"
 # Always write our own config.yml; the upstream URL serves a template with
 # placeholder IPs that cause wazuh-install.sh --generate-config-files to fail.
 cat > config.yml <<'EOF'
@@ -100,15 +118,15 @@ EOF
 
 log "Running wazuh-install.sh (this may take 10-20 minutes)"
 # shellcheck disable=SC2086
-bash wazuh-install.sh ${WAZUH_INSTALL_FLAGS} --generate-config-files
+bash "${installer}" ${WAZUH_INSTALL_FLAGS} --generate-config-files
 # shellcheck disable=SC2086
-bash wazuh-install.sh ${WAZUH_INSTALL_FLAGS} --wazuh-indexer node-1
+bash "${installer}" ${WAZUH_INSTALL_FLAGS} --wazuh-indexer node-1
 # shellcheck disable=SC2086
-bash wazuh-install.sh ${WAZUH_INSTALL_FLAGS} --start-cluster
+bash "${installer}" ${WAZUH_INSTALL_FLAGS} --start-cluster
 # shellcheck disable=SC2086
-bash wazuh-install.sh ${WAZUH_INSTALL_FLAGS} --wazuh-server wazuh-1
+bash "${installer}" ${WAZUH_INSTALL_FLAGS} --wazuh-server wazuh-1
 # shellcheck disable=SC2086
-bash wazuh-install.sh ${WAZUH_INSTALL_FLAGS} --wazuh-dashboard dashboard
+bash "${installer}" ${WAZUH_INSTALL_FLAGS} --wazuh-dashboard dashboard
 
 # Extract the generated admin password from wazuh-passwords.txt
 ADMIN_PASS=""

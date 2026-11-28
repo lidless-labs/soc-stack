@@ -119,7 +119,8 @@ THEHIVE_SECRET="$(get_or_create_secret thehive-secret)"
 cat > "${STACK_DIR}/docker-compose.yml" <<COMPOSE_EOF
 services:
   cassandra:
-    image: cassandra:4.1
+    # Verified 2026-11-28 from the official registry; see docs/operations/artifact-pins.md.
+    image: cassandra:4.1@sha256:f18f9030c121260759e4d3ccef9462c9ea4f8c53ee85e2164144eb5ee9d2814c
     container_name: cassandra
     environment:
       - CASSANDRA_CLUSTER_NAME=thp
@@ -129,7 +130,8 @@ services:
     restart: unless-stopped
 
   elasticsearch:
-    image: docker.elastic.co/elasticsearch/elasticsearch:7.17.20
+    # Operator-supplied manifest-list pin, 2026-11-28; not fetched in Cloud.
+    image: docker.elastic.co/elasticsearch/elasticsearch:7.17.20@sha256:a3501dfbeffdebf78b3f51fe22bfee917a7daae81fdfa202fdf21047097b8531
     container_name: elasticsearch
     environment:
       - discovery.type=single-node
@@ -146,7 +148,8 @@ services:
     restart: unless-stopped
 
   thehive:
-    image: strangebee/thehive:5.4
+    # Verified 2026-11-28 from the official registry; see docs/operations/artifact-pins.md.
+    image: strangebee/thehive:5.4@sha256:ba3212a89be79de6ec8e6e66b84f3c0801c3b8d726aacc767ad6257030df7a13
     container_name: thehive
     depends_on: [cassandra, elasticsearch]
     ports: ["9000:9000"]
@@ -163,7 +166,8 @@ services:
     restart: unless-stopped
 
   cortex:
-    image: thehiveproject/cortex:3.1.8
+    # Verified 2026-11-28 from the official registry; see docs/operations/artifact-pins.md.
+    image: thehiveproject/cortex:3.1.8@sha256:ae8b3d72eb5de785513bc33492d93278c32b79d9ff89401463c3a9c577e0bc0b
     container_name: cortex
     depends_on: [elasticsearch]
     ports: ["9001:9001"]
