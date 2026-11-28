@@ -22,15 +22,15 @@ trap 'write_failed "aborted on line $LINENO"' ERR
 # env-key-list documents what env vars integrate.sh will populate later.
 # Refs are pinned commit SHAs (supply-chain: a compromised upstream repo
 # cannot change what gets deployed). Bump deliberately; SHAs verified
-# against each repo's main on 2026-06-10.
+# against each moved repo's main on 2026-11-28 (rapid7/sophos unchanged).
 declare -A SERVERS=(
-  [wazuh]="https://github.com/solomonneas/wazuh-mcp.git|c88fbbb5dc5afc3112c0bf28af8fefd3c98ae3a5|3001|WAZUH_URL,WAZUH_USER,WAZUH_PASSWORD"
-  [thehive]="https://github.com/solomonneas/thehive-mcp.git|800a064bd5a5f4a30791185b89b50b6d9a0604a5|3002|THEHIVE_URL,THEHIVE_API_KEY"
-  [cortex]="https://github.com/solomonneas/cortex-mcp.git|a8e707d58b260c976eff562aade655f060347da4|3003|CORTEX_URL,CORTEX_API_KEY"
-  [misp]="https://github.com/solomonneas/misp-mcp.git|0177f296d1b3078fcfdcec31e19e5291c939a32e|3004|MISP_URL,MISP_API_KEY"
-  [zeek]="https://github.com/solomonneas/zeek-mcp.git|b14c6480b3a62b7fd89c7daf55eb15f7a83aeca2|3005|ZEEK_LOG_DIR,ZEEK_LOG_FORMAT"
-  [suricata]="https://github.com/solomonneas/suricata-mcp.git|ab560c00af148ebda51b050515b6a79adec2e7e6|3006|SURICATA_EVE_PATH"
-  [mitre]="https://github.com/solomonneas/mitre-mcp.git|57d9044a4883d0e9bf3c126247ed930986144253|3007|MITRE_DATA_DIR"
+  [wazuh]="https://github.com/lidless-labs/wazuh-mcp.git|0d4078a615ab5a6683c4ce5d78f3abad6839b389|3001|WAZUH_URL,WAZUH_USER,WAZUH_PASSWORD"
+  [thehive]="https://github.com/lidless-labs/thehive-mcp.git|2cec14ff11ec91b2a88f6eb382ffd5fa58b9f79e|3002|THEHIVE_URL,THEHIVE_API_KEY"
+  [cortex]="https://github.com/lidless-labs/cortex-mcp.git|7c1bc1e4f5c0d6a501934f29469f386ccc8e6bc7|3003|CORTEX_URL,CORTEX_API_KEY"
+  [misp]="https://github.com/lidless-labs/misp-mcp.git|747087486b52b2b8459ecac9cb208504d14f643d|3004|MISP_URL,MISP_API_KEY"
+  [zeek]="https://github.com/lidless-labs/zeek-mcp.git|382fcd005f986fdc311f328f10e2f0f61cb28c9f|3005|ZEEK_LOG_DIR,ZEEK_LOG_FORMAT"
+  [suricata]="https://github.com/lidless-labs/suricata-mcp.git|c102f61647be90b8bff329f77e6778b980efaf55|3006|SURICATA_EVE_PATH"
+  [mitre]="https://github.com/lidless-labs/mitre-mcp.git|5f3e625dc3136e3b129b8f1640bf58343a7696e4|3007|MITRE_DATA_DIR"
   [rapid7]="https://github.com/solomonneas/rapid7-mcp.git|a89e2da394bc7fd5cf44af2997a3b93de53b66bf|3008|RAPID7_URL,RAPID7_API_KEY"
   [sophos]="https://github.com/solomonneas/sophos-mcp.git|90bc28aa34a424d904a4aa9e91cd367809f2740f|3009|SOPHOS_CLIENT_ID,SOPHOS_CLIENT_SECRET"
 )
