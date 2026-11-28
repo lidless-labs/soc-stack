@@ -654,6 +654,7 @@ deploy_one() {
       SOC_PRESET="${preset}" \
       SOC_NON_INTERACTIVE=1 \
       SOC_MCP_BIND_HOST="${OPT_MCP_BIND_HOST}" \
+      SOC_MCP_EXTRA_SERVERS="${SOC_MCP_EXTRA_SERVERS:-0}" \
       bash "${remote_deploy}"; then
     msg_error "${component} deploy.sh failed"
     state_set "${component}" status "failed"
@@ -686,7 +687,7 @@ deploy_one() {
   local retries=3
   local i=0
   while (( i < retries )); do
-    if pct exec "${vmid}" -- bash "${remote_verify}"; then
+    if pct exec "${vmid}" -- bash "${remote_verify}" "${SOC_STATE_DIR}"; then
       break
     fi
     i=$((i + 1))

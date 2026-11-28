@@ -1,7 +1,7 @@
 {
   "name": "mcp",
   "display_name": "MCP Servers",
-  "description": "9 MCP servers (wazuh, thehive, cortex, misp, zeek, suricata, mitre, rapid7, sophos) running HTTP/SSE transport in a dedicated LXC",
+  "description": "7 default MCP servers plus 2 archived opt-in integrations (rapid7, sophos) running HTTP/SSE transport in a dedicated LXC",
   "depends_on": ["wazuh", "thehive-cortex", "misp", "zeek-suricata"],
   "provides": ["mcp_endpoints"],
   "presets": {
@@ -9,7 +9,7 @@
     "standard":   { "ram_mb": 2048, "disk_gb": 15, "cores": 2 },
     "production": { "ram_mb": 4096, "disk_gb": 20, "cores": 2 }
   },
-  "ports": [3001, 3002, 3003, 3004, 3005, 3006, 3007, 3008, 3009],
+  "ports": [3001, 3002, 3003, 3004, 3005, 3006, 3007],
   "template_pattern": "ubuntu-22.04-standard",
   "features": ["nesting=1"],
   "unprivileged": true,

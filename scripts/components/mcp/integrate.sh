@@ -12,6 +12,10 @@ MCP_STATE="${SOC_STATE_DIR}/state/mcp.json"
 mcp_status="$(jq -r '.status // empty' "${MCP_STATE}")"
 [[ "${mcp_status}" == "deployed" ]] || { log "mcp status=${mcp_status}, skipping"; exit 0; }
 
+# shellcheck source=scripts/components/mcp/servers.lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/servers.lib.sh"
+mcp_load_deployed_servers "${MCP_STATE}"
+
 mcp_vmid="$(jq -r '.lxc.vmid // empty' "${MCP_STATE}")"
 [[ -n "${mcp_vmid}" ]] || { log "mcp has no VMID"; exit 0; }
 
@@ -21,6 +25,7 @@ trap '[[ ${#TMP_CLEANUP[@]} -gt 0 ]] && rm -f "${TMP_CLEANUP[@]}"' EXIT
 
 write_env() {
   local server="$1"; shift
+  mcp_server_selected "${server}" || return 0
   # remaining args are KEY=value pairs
   local env_file="/etc/soc-mcp/${server}.env"
   local tmp
@@ -97,13 +102,13 @@ log "wired mitre-mcp"
 
 # --- rapid7 + sophos: only wire if user supplied creds via env on the host ---
 # These are commercial APIs; users provide creds via /etc/soc-stack/rapid7.env or sophos.env
-if [[ -f /etc/soc-stack/rapid7.env ]]; then
+if mcp_server_selected rapid7 && [[ -f /etc/soc-stack/rapid7.env ]]; then
   # shellcheck disable=SC1091
   . /etc/soc-stack/rapid7.env
   write_env rapid7 "RAPID7_URL=${RAPID7_URL:-}" "RAPID7_API_KEY=${RAPID7_API_KEY:-}"
   log "wired rapid7-mcp from /etc/soc-stack/rapid7.env"
 fi
-if [[ -f /etc/soc-stack/sophos.env ]]; then
+if mcp_server_selected sophos && [[ -f /etc/soc-stack/sophos.env ]]; then
   # shellcheck disable=SC1091
   . /etc/soc-stack/sophos.env
   write_env sophos "SOPHOS_CLIENT_ID=${SOPHOS_CLIENT_ID:-}" "SOPHOS_CLIENT_SECRET=${SOPHOS_CLIENT_SECRET:-}"
