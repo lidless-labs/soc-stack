@@ -10,7 +10,7 @@
 
 set -euo pipefail
 
-REPO_URL="${SOC_STACK_REPO_URL:-https://github.com/solomonneas/soc-stack.git}"
+REPO_URL="${SOC_STACK_REPO_URL:-https://github.com/lidless-labs/soc-stack.git}"
 REPO_REF="${SOC_STACK_REPO_REF:-main}"
 LOCAL_CACHE="/var/lib/soc-stack/repo"
 
@@ -24,7 +24,7 @@ fi
 echo "[install.sh] bootstrapping soc-stack from ${REPO_URL} (ref ${REPO_REF})"
 mkdir -p "$(dirname "${LOCAL_CACHE}")"
 if [[ -d "${LOCAL_CACHE}/.git" ]]; then
-  (cd "${LOCAL_CACHE}" && git fetch --quiet origin "${REPO_REF}" && git checkout --quiet "${REPO_REF}" && git pull --ff-only --quiet)
+  (cd "${LOCAL_CACHE}" && git remote set-url origin "${REPO_URL}" && git fetch --quiet origin "${REPO_REF}" && git checkout --quiet "${REPO_REF}" && git pull --ff-only --quiet)
 else
   rm -rf "${LOCAL_CACHE}"
   git clone --quiet --branch "${REPO_REF}" --depth 1 "${REPO_URL}" "${LOCAL_CACHE}"

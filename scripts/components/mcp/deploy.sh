@@ -18,21 +18,22 @@ write_failed() {
 }
 trap 'write_failed "aborted on line $LINENO"' ERR
 
-# Server inventory: name | repo | pinned ref | port | env-key-list
+# Server inventory: name | repo | pinned ref | port | env-key-list | entry-point (node args)
+# Entry points match package.json scripts.start at each pinned ref.
 # env-key-list documents what env vars integrate.sh will populate later.
 # Refs are pinned commit SHAs (supply-chain: a compromised upstream repo
 # cannot change what gets deployed). Bump deliberately; SHAs verified
-# against each repo's main on 2026-06-10.
+# against each moved repo's main on 2026-11-28 (rapid7/sophos unchanged).
 declare -A SERVERS=(
-  [wazuh]="https://github.com/solomonneas/wazuh-mcp.git|c88fbbb5dc5afc3112c0bf28af8fefd3c98ae3a5|3001|WAZUH_URL,WAZUH_USER,WAZUH_PASSWORD"
-  [thehive]="https://github.com/solomonneas/thehive-mcp.git|800a064bd5a5f4a30791185b89b50b6d9a0604a5|3002|THEHIVE_URL,THEHIVE_API_KEY"
-  [cortex]="https://github.com/solomonneas/cortex-mcp.git|a8e707d58b260c976eff562aade655f060347da4|3003|CORTEX_URL,CORTEX_API_KEY"
-  [misp]="https://github.com/solomonneas/misp-mcp.git|0177f296d1b3078fcfdcec31e19e5291c939a32e|3004|MISP_URL,MISP_API_KEY"
-  [zeek]="https://github.com/solomonneas/zeek-mcp.git|b14c6480b3a62b7fd89c7daf55eb15f7a83aeca2|3005|ZEEK_LOG_DIR,ZEEK_LOG_FORMAT"
-  [suricata]="https://github.com/solomonneas/suricata-mcp.git|ab560c00af148ebda51b050515b6a79adec2e7e6|3006|SURICATA_EVE_PATH"
-  [mitre]="https://github.com/solomonneas/mitre-mcp.git|57d9044a4883d0e9bf3c126247ed930986144253|3007|MITRE_DATA_DIR"
-  [rapid7]="https://github.com/solomonneas/rapid7-mcp.git|a89e2da394bc7fd5cf44af2997a3b93de53b66bf|3008|RAPID7_URL,RAPID7_API_KEY"
-  [sophos]="https://github.com/solomonneas/sophos-mcp.git|90bc28aa34a424d904a4aa9e91cd367809f2740f|3009|SOPHOS_CLIENT_ID,SOPHOS_CLIENT_SECRET"
+  [wazuh]="https://github.com/lidless-labs/wazuh-mcp.git|0d4078a615ab5a6683c4ce5d78f3abad6839b389|3001|WAZUH_URL,WAZUH_USER,WAZUH_PASSWORD|dist/mcp-bin.js"
+  [thehive]="https://github.com/lidless-labs/thehive-mcp.git|2cec14ff11ec91b2a88f6eb382ffd5fa58b9f79e|3002|THEHIVE_URL,THEHIVE_API_KEY|dist/index.js"
+  [cortex]="https://github.com/lidless-labs/cortex-mcp.git|7c1bc1e4f5c0d6a501934f29469f386ccc8e6bc7|3003|CORTEX_URL,CORTEX_API_KEY|dist/index.js"
+  [misp]="https://github.com/lidless-labs/misp-mcp.git|747087486b52b2b8459ecac9cb208504d14f643d|3004|MISP_URL,MISP_API_KEY|dist/mcp-bin.js"
+  [zeek]="https://github.com/lidless-labs/zeek-mcp.git|382fcd005f986fdc311f328f10e2f0f61cb28c9f|3005|ZEEK_LOG_DIR,ZEEK_LOG_FORMAT|dist/index.js"
+  [suricata]="https://github.com/lidless-labs/suricata-mcp.git|c102f61647be90b8bff329f77e6778b980efaf55|3006|SURICATA_EVE_PATH|dist/index.js"
+  [mitre]="https://github.com/lidless-labs/mitre-mcp.git|5f3e625dc3136e3b129b8f1640bf58343a7696e4|3007|MITRE_DATA_DIR|dist/cli.js mcp"
+  [rapid7]="https://github.com/solomonneas/rapid7-mcp.git|a89e2da394bc7fd5cf44af2997a3b93de53b66bf|3008|RAPID7_URL,RAPID7_API_KEY|dist/index.js"
+  [sophos]="https://github.com/solomonneas/sophos-mcp.git|90bc28aa34a424d904a4aa9e91cd367809f2740f|3009|SOPHOS_CLIENT_ID,SOPHOS_CLIENT_SECRET|dist/index.js"
 )
 
 # Idempotency: every systemd unit active?
@@ -45,7 +46,9 @@ done
 
 export DEBIAN_FRONTEND=noninteractive
 
-if [[ "${all_active}" -eq 0 ]]; then
+# Active proxy units can survive a server exiting, so also check Node on reruns.
+if [[ "${all_active}" -eq 0 ]] || ! command -v node >/dev/null 2>&1 \
+  || (( "$(node -v | sed 's/[v.]/ /g' | awk '{print $1}')" < 22 )); then
   log "installing deps"
   apt-get update -qq
   apt-get install -y -qq curl git ca-certificates jq openssl python3-pip python3-venv
@@ -56,9 +59,9 @@ if [[ "${all_active}" -eq 0 ]]; then
     sleep 2
   done
 
-  if ! command -v node >/dev/null 2>&1 || (( "$(node -v | sed 's/[v.]/ /g' | awk '{print $1}')" < 20 )); then
-    log "installing Node.js 20"
-    curl -fsSL https://deb.nodesource.com/setup_20.x | bash -
+  if ! command -v node >/dev/null 2>&1 || (( "$(node -v | sed 's/[v.]/ /g' | awk '{print $1}')" < 22 )); then
+    log "installing Node.js 22"
+    curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
     apt-get install -y -qq nodejs
   fi
 
@@ -83,7 +86,7 @@ fi
 ENDPOINTS_JSON='[]'
 
 for name in wazuh thehive cortex misp zeek suricata mitre rapid7 sophos; do
-  IFS='|' read -r repo ref port env_keys <<< "${SERVERS[$name]}"
+  IFS='|' read -r repo ref port env_keys entry_point <<< "${SERVERS[$name]}"
   dest="${INSTALL_DIR}/${name}-mcp"
 
   # Token: persisted on first install, reused on idempotent re-runs
@@ -98,6 +101,7 @@ for name in wazuh thehive cortex misp zeek suricata mitre rapid7 sophos; do
 
   # Clone or update repo, then check out the pinned ref
   if [[ -d "${dest}/.git" ]]; then
+    git -C "${dest}" remote set-url origin "${repo}"
     git -C "${dest}" fetch --quiet origin || true
   else
     # Retry git clone up to 3 times
@@ -144,7 +148,7 @@ After=network.target
 Type=simple
 EnvironmentFile=${env_file}
 WorkingDirectory=${dest}
-ExecStart=/usr/local/bin/mcp-proxy --sse-port \${PORT} --sse-host ${SOC_MCP_BIND_HOST} -- /usr/bin/node dist/index.js
+ExecStart=/usr/local/bin/mcp-proxy --sse-port \${PORT} --sse-host ${SOC_MCP_BIND_HOST} -- /usr/bin/node ${entry_point}
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true
@@ -158,7 +162,9 @@ WantedBy=multi-user.target
 UEOF
 
   systemctl daemon-reload
-  systemctl enable --now "soc-mcp-${name}.service" >/dev/null 2>&1 || true
+  systemctl enable "soc-mcp-${name}.service" >/dev/null 2>&1 || true
+  # Restart so a rerun picks up a new Node, entry point or checkout.
+  systemctl restart "soc-mcp-${name}.service" >/dev/null 2>&1 || true
 
   ENDPOINTS_JSON="$(jq --arg n "${name}" --arg url "http://${ENDPOINT_HOST}:${port}/sse" --arg tok "${token}" \
     '. + [{name:$n, url:$url, token:$tok}]' <<< "${ENDPOINTS_JSON}")"

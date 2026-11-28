@@ -30,7 +30,7 @@ set -euo pipefail
 
 # ── Globals ───────────────────────────────────────────────────────────────────
 SCRIPT_VERSION="1.0.0"
-REPO_URL="https://raw.githubusercontent.com/solomonneas/soc-stack/main"
+REPO_URL="https://raw.githubusercontent.com/lidless-labs/soc-stack/main"
 LOG_FILE="/var/log/s3-stack-install.log"
 TEMP_DIR=""
 SELECTED_COMPONENTS=()
@@ -219,7 +219,7 @@ show_splash() {
 
    Version: ${SCRIPT_VERSION}
    License: MIT
-   GitHub:  github.com/solomonneas/soc-stack
+   GitHub:  github.com/lidless-labs/soc-stack
 " 22 74
 }
 

@@ -41,7 +41,7 @@ The per-server repositories linked below are the same code as standalone project
 
 ### 1. wazuh-mcp
 
-**Repository:** [github.com/solomonneas/wazuh-mcp](https://github.com/solomonneas/wazuh-mcp)
+**Repository:** [github.com/lidless-labs/wazuh-mcp](https://github.com/lidless-labs/wazuh-mcp)
 
 **Connects to:** Wazuh Manager REST API (port 55000). Provides SIEM alert queries, agent management, vulnerability scanning results, and file integrity monitoring data.
 
@@ -82,7 +82,7 @@ WAZUH_VERIFY_SSL=false  # Optional, for self-signed certs
 
 ### 2. thehive-mcp
 
-**Repository:** [github.com/solomonneas/thehive-mcp](https://github.com/solomonneas/thehive-mcp)
+**Repository:** [github.com/lidless-labs/thehive-mcp](https://github.com/lidless-labs/thehive-mcp)
 
 **Connects to:** TheHive 5 REST API (port 9000). Manages incident response cases, tasks, alerts, and observables.
 
@@ -122,7 +122,7 @@ THEHIVE_API_KEY=your-api-key
 
 ### 3. cortex-mcp
 
-**Repository:** [github.com/solomonneas/cortex-mcp](https://github.com/solomonneas/cortex-mcp)
+**Repository:** [github.com/lidless-labs/cortex-mcp](https://github.com/lidless-labs/cortex-mcp)
 
 **Connects to:** Cortex 3 REST API (port 9001). Runs automated analysis on observables using 100+ analyzers and triggers response actions via responders.
 
@@ -168,7 +168,7 @@ CORTEX_API_KEY=your-api-key
 
 ### 4. misp-mcp
 
-**Repository:** [github.com/solomonneas/misp-mcp](https://github.com/solomonneas/misp-mcp)
+**Repository:** [github.com/lidless-labs/misp-mcp](https://github.com/lidless-labs/misp-mcp)
 
 **Connects to:** MISP REST API (port 443). Manages threat intelligence events, attributes (IOCs), correlations, and sharing.
 
@@ -208,7 +208,7 @@ MISP_VERIFY_SSL=false  # Optional
 
 ### 5. zeek-mcp
 
-**Repository:** [github.com/solomonneas/zeek-mcp](https://github.com/solomonneas/zeek-mcp)
+**Repository:** [github.com/lidless-labs/zeek-mcp](https://github.com/lidless-labs/zeek-mcp)
 
 **Connects to:** Zeek log files on disk. Parses and queries structured network metadata logs for deep protocol analysis and host investigation.
 
@@ -247,7 +247,7 @@ ZEEK_LOG_FORMAT=json  # or tsv
 
 ### 6. suricata-mcp
 
-**Repository:** [github.com/solomonneas/suricata-mcp](https://github.com/solomonneas/suricata-mcp)
+**Repository:** [github.com/lidless-labs/suricata-mcp](https://github.com/lidless-labs/suricata-mcp)
 
 **Connects to:** Suricata EVE JSON log file. Parses alerts, flow records, protocol events, and file transaction data from the unified event log.
 
@@ -286,7 +286,7 @@ SURICATA_MAX_LINES=100000  # Optional, default 50000
 
 ### 7. mitre-mcp
 
-**Repository:** [github.com/solomonneas/mitre-mcp](https://github.com/solomonneas/mitre-mcp)
+**Repository:** [github.com/lidless-labs/mitre-mcp](https://github.com/lidless-labs/mitre-mcp)
 
 **Connects to:** MITRE ATT&CK STIX 2.1 data bundles (downloaded and cached locally). Provides offline technique lookup, group attribution, detection mapping, and mitigation guidance.
 

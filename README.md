@@ -59,7 +59,7 @@ Keywords: SOC lab, security operations center, Proxmox homelab, Wazuh SIEM, TheH
 **Full stack** (every component, sensible defaults):
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/solomonneas/soc-stack/main/install.sh | sudo bash
+curl -sSL https://raw.githubusercontent.com/lidless-labs/soc-stack/main/install.sh | sudo bash
 ```
 
 When run from a local TTY as `sudo bash install.sh`, the installer opens a component picker if you did not pass `--components` or `--manifest`. Piped, CI, and agent-driven installs remain non-interactive and default to the full stack.
@@ -67,7 +67,7 @@ When run from a local TTY as `sudo bash install.sh`, the installer opens a compo
 **Custom subset:**
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/solomonneas/soc-stack/main/install.sh | sudo bash -s -- \
+curl -sSL https://raw.githubusercontent.com/lidless-labs/soc-stack/main/install.sh | sudo bash -s -- \
   --components wazuh,thehive-cortex,misp \
   --preset standard \
   --bridge vmbr0 --storage local-lvm
@@ -76,7 +76,7 @@ curl -sSL https://raw.githubusercontent.com/solomonneas/soc-stack/main/install.s
 **Agent-driven** (fully non-interactive, structured output):
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/solomonneas/soc-stack/main/install.sh | sudo bash -s -- \
+curl -sSL https://raw.githubusercontent.com/lidless-labs/soc-stack/main/install.sh | sudo bash -s -- \
   --components all \
   --preset minimal \
   --bridge vmbr0 --storage local-lvm --ip-mode dhcp \
@@ -87,7 +87,7 @@ curl -sSL https://raw.githubusercontent.com/solomonneas/soc-stack/main/install.s
 Prefer to read before you run? Clone the repo and execute the same orchestrator locally; the behavior is identical:
 
 ```bash
-git clone https://github.com/solomonneas/soc-stack.git
+git clone https://github.com/lidless-labs/soc-stack.git
 cd soc-stack
 sudo bash install.sh --components all --dry-run   # validate + plan, deploy nothing
 ```
@@ -313,7 +313,7 @@ The final `rm` removes state, generated secrets, and the emitted JSON; skip it i
 
 **Upgrade:**
 ```bash
-curl -sSL https://raw.githubusercontent.com/solomonneas/soc-stack/main/install.sh | sudo bash
+curl -sSL https://raw.githubusercontent.com/lidless-labs/soc-stack/main/install.sh | sudo bash
 ```
 Re-running the installer from a newer checkout is the upgrade path: already-deployed components are left alone, new components deploy, and integration re-wires. To pick up a new version of one component, destroy it and re-run with `--components <name>`. The installer never auto-updates a running component in place.
 
