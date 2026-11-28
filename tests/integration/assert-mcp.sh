@@ -5,7 +5,7 @@
 # Checks:
 #   1. Result JSON has mcp component with status=deployed
 #   2. mcp_endpoints has 9 entries, each with non-empty url and token
-#   3. For each of the 9 ports (3001-3009), curl http://<host_ip>:<port>/sse returns 2xx/4xx
+#   3. For each of the 9 ports (3001-3009), curl http://<host_ip>:<port>/sse returns HTTP 200
 
 set -euo pipefail
 
@@ -49,8 +49,9 @@ all_up_after=""
 for grace in 0 5 10 15 20 30 45 60; do
   all_up=1
   for port in 3001 3002 3003 3004 3005 3006 3007 3008 3009; do
-    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "http://${host_ip}:${port}/sse" 2>/dev/null || echo 000)"
-    if [[ "${code}" == "000" ]] || (( code >= 500 )); then
+    # SSE stays open; curl can time out after receiving a valid HTTP 200.
+    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "http://${host_ip}:${port}/sse" 2>/dev/null || true)"
+    if [[ "${code}" != "200" ]]; then
       all_up=0
       break
     fi
@@ -65,7 +66,7 @@ done
 if [[ -n "${all_up_after}" ]]; then
   log "all 9 MCP SSE ports responding after ${all_up_after}s grace"
 else
-  fail "not all 9 MCP SSE ports responded within 60s grace"
+  fail "not all 9 MCP SSE ports returned HTTP 200 within 60s grace"
 fi
 
 log "PASS"

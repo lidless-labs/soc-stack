@@ -11,10 +11,10 @@ for path in Path(sys.argv[1]).glob('*/deploy.sh'):
             errors.append(f'{path}:{number}: floating latest tag')
         if re.match(r'\s*image:', line) and not re.search(r'@sha256:[0-9a-f]{64}\s*$', line):
             errors.append(f'{path}:{number}: container image needs a digest')
-        if re.search(r'\bpip install\b', line):
+        if re.search(r'\b(?:pip3?|python(?:3(?:\.[0-9]+)?)?\s+-m\s+pip)\s+install\b', line):
             # The sole local-wheel install is downloaded at ==MCP_PROXY_VERSION
             # and verified with MCP_PROXY_SHA256 before this line (runtime tests).
-            local_wheel = path.parent.name == 'mcp' and line.strip() == '/opt/mcp-proxy/bin/pip install --quiet "${proxy_wheel}" "mcp-proxy==${MCP_PROXY_VERSION}"'
+            local_wheel = path.parent.name == 'mcp' and line.strip() == '/opt/mcp-proxy/bin/pip install --quiet --force-reinstall "${proxy_wheel}" "mcp-proxy==${MCP_PROXY_VERSION}"'
             if not local_wheel and not re.search(r'==[0-9]+\.[0-9]+\.[0-9]+(?:\s|["\x27]|$)', line):
                 errors.append(f'{path}:{number}: unpinned pip install')
     if path.parent.name == 'mcp':

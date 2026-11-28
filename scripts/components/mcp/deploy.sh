@@ -68,34 +68,44 @@ if [[ "${all_active}" -eq 0 ]] || ! command -v node >/dev/null 2>&1 \
     curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
     apt-get install -y -qq nodejs
   fi
+fi
 
-  # Install mcp-proxy: bridges stdio MCP servers to SSE endpoints.
-  # The 9 MCP server repos use stdio transport (the primary MCP transport,
-  # what Claude Desktop uses directly). mcp-proxy wraps each as an SSE endpoint
-  # so remote MCP clients can connect over HTTP.
-  if [[ ! -x /usr/local/bin/mcp-proxy ]]; then
-    log "installing mcp-proxy (stdio <-> SSE bridge) into /opt/mcp-proxy venv"
-    python3 -m venv /opt/mcp-proxy
-    proxy_tmp="$(mktemp -d)"
-    # Download one exact wheel without executing package code, then verify before
-    # pip installs it or resolves dependencies. Never upgrade pip implicitly.
-    /opt/mcp-proxy/bin/pip download --quiet --no-deps --only-binary=:all: \
-      --dest "${proxy_tmp}" "mcp-proxy==${MCP_PROXY_VERSION}"
-    proxy_wheel="${proxy_tmp}/mcp_proxy-${MCP_PROXY_VERSION}-py3-none-any.whl"
-    if ! printf '%s  %s\n' "${MCP_PROXY_SHA256}" "${proxy_wheel}" | sha256sum --check --status; then
-      rm -rf "${proxy_tmp}"
-      write_failed "mcp-proxy ${MCP_PROXY_VERSION} SHA-256 mismatch; refusing installation"
-    fi
-    /opt/mcp-proxy/bin/pip install --quiet "${proxy_wheel}" "mcp-proxy==${MCP_PROXY_VERSION}"
+# Install mcp-proxy: bridges stdio MCP servers to SSE endpoints.
+# The 9 MCP server repos use stdio transport (the primary MCP transport,
+# what Claude Desktop uses directly). mcp-proxy wraps each as an SSE endpoint
+# so remote MCP clients can connect over HTTP.
+if ! proxy_version="$(/usr/local/bin/mcp-proxy --version 2>/dev/null)" \
+  || [[ "${proxy_version}" != "mcp-proxy ${MCP_PROXY_VERSION}" ]]; then
+  log "installing mcp-proxy (stdio <-> SSE bridge) into /opt/mcp-proxy venv"
+  python3 -m venv /opt/mcp-proxy
+  proxy_tmp="$(mktemp -d)"
+  # Download one exact wheel without executing package code, then verify before
+  # pip installs it or resolves dependencies. Never upgrade pip implicitly.
+  /opt/mcp-proxy/bin/pip download --quiet --no-deps --only-binary=:all: \
+    --dest "${proxy_tmp}" "mcp-proxy==${MCP_PROXY_VERSION}"
+  proxy_wheel="${proxy_tmp}/mcp_proxy-${MCP_PROXY_VERSION}-py3-none-any.whl"
+  if ! printf '%s  %s\n' "${MCP_PROXY_SHA256}" "${proxy_wheel}" | sha256sum --check --status; then
     rm -rf "${proxy_tmp}"
-    ln -sf /opt/mcp-proxy/bin/mcp-proxy /usr/local/bin/mcp-proxy
+    write_failed "mcp-proxy ${MCP_PROXY_VERSION} SHA-256 mismatch; refusing installation"
   fi
+  /opt/mcp-proxy/bin/pip install --quiet --force-reinstall "${proxy_wheel}" "mcp-proxy==${MCP_PROXY_VERSION}"
+  rm -rf "${proxy_tmp}"
+  ln -sf /opt/mcp-proxy/bin/mcp-proxy /usr/local/bin/mcp-proxy
 fi
 
 IP="$(hostname -I | awk '{print $1}')"
 ENDPOINT_HOST="${SOC_MCP_BIND_HOST}"
 if [[ "${ENDPOINT_HOST}" == "0.0.0.0" || "${ENDPOINT_HOST}" == "::" ]]; then
   ENDPOINT_HOST="${IP}"
+fi
+# IPv6 literals need brackets in both URLs and the exact allowed Host header.
+if [[ "${ENDPOINT_HOST}" == *:* && "${ENDPOINT_HOST}" != \[*\] ]]; then
+  ENDPOINT_HOST="[${ENDPOINT_HOST}]"
+fi
+proxy_host_args=""
+if [[ "${SOC_MCP_BIND_HOST}" == "0.0.0.0" || "${SOC_MCP_BIND_HOST}" == "::" ]]; then
+  # Preserve PORT for systemd's EnvironmentFile expansion, just like --port.
+  proxy_host_args=" --allowed-host \"${ENDPOINT_HOST}:\${PORT}\""
 fi
 ENDPOINTS_JSON='[]'
 
@@ -162,7 +172,7 @@ After=network.target
 Type=simple
 EnvironmentFile=${env_file}
 WorkingDirectory=${dest}
-ExecStart=/usr/local/bin/mcp-proxy --port \${PORT} --host ${SOC_MCP_BIND_HOST} -- /usr/bin/node ${entry_point}
+ExecStart=/usr/local/bin/mcp-proxy --port \${PORT} --host ${SOC_MCP_BIND_HOST}${proxy_host_args:-} -- /usr/bin/node ${entry_point}
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true

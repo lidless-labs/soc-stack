@@ -123,10 +123,106 @@ PIP
   sed -i -E "s/readonly MCP_PROXY_SHA256=\"[0-9a-f]+\"/readonly MCP_PROXY_SHA256=\"${fixture_hash}\"/" "${BATS_TEST_TMPDIR}/deploy.sh"
   run command bash "${BATS_TEST_TMPDIR}/deploy.sh"
   assert_failure
-  grep -q '^install --quiet .*/mcp_proxy-0.15.0-py3-none-any.whl mcp-proxy==0.15.0$' "${PIN_CALLS}"
+  grep -q '^install --quiet --force-reinstall .*/mcp_proxy-0.15.0-py3-none-any.whl mcp-proxy==0.15.0$' "${PIN_CALLS}"
 }
 
-@test "proxy unit uses the effective host and port options" {
-  grep -F 'ExecStart=/usr/local/bin/mcp-proxy --port \${PORT} --host ${SOC_MCP_BIND_HOST} -- /usr/bin/node' \
-    "${REPO_ROOT}/scripts/components/mcp/deploy.sh"
+
+@test "pin policy catches pip3 and python module install forms" {
+  local installer
+  mkdir -p "${BATS_TEST_TMPDIR}/components/example"
+  for installer in 'pip3' 'python -m pip' 'python3 -m pip' '/venv/bin/python3.12 -m pip'; do
+    printf '%s install mcp-proxy\n' "${installer}" > "${BATS_TEST_TMPDIR}/components/example/deploy.sh"
+    run check_pins "${BATS_TEST_TMPDIR}/components"
+    assert_failure
+    assert_output --partial 'unpinned pip install'
+    printf '%s install mcp-proxy==0.15.0\n' "${installer}" > "${BATS_TEST_TMPDIR}/components/example/deploy.sh"
+    run check_pins "${BATS_TEST_TMPDIR}/components"
+    assert_success
+  done
+}
+
+mock_deploy() {
+  mock_proxy
+  # All filesystem writes stay in the fixture tree; no live services or clones.
+  sed -i -e "s|/etc/soc-mcp|${BATS_TEST_TMPDIR}/env|g" \
+    -e "s|/etc/systemd/system|${BATS_TEST_TMPDIR}/units|g" "${BATS_TEST_TMPDIR}/deploy.sh"
+  mkdir -p "${BATS_TEST_TMPDIR}/units"
+  systemctl() { :; }
+  node() { echo v22.0.0; }
+  hostname() { echo "${PIN_ENDPOINT_IP:-192.0.2.10}"; }
+  git() {
+    if [[ "$1" == clone ]]; then mkdir -p "${@: -1}/.git"; fi
+  }
+  npm() { :; }
+  openssl() { echo fixture-token; }
+  export -f systemctl node hostname git npm openssl
+  cat > "${BATS_TEST_TMPDIR}/mcp-proxy" <<'PROXY'
+#!/usr/bin/env bash
+printf '%s\n' "${PIN_INSTALLED_VERSION:-mcp-proxy 0.15.0}"
+exit "${PIN_VERSION_EXIT:-0}"
+PROXY
+  chmod +x "${BATS_TEST_TMPDIR}/mcp-proxy"
+}
+
+@test "generated wildcard units allow only the endpoint Host with deferred port" {
+  mock_deploy
+  local bind expected
+  for bind in 0.0.0.0 ::; do
+    export SOC_MCP_BIND_HOST="${bind}"
+    export PIN_ENDPOINT_IP=192.0.2.10
+    [[ "${bind}" != :: ]] || export PIN_ENDPOINT_IP=2001:db8::10
+    expected="${PIN_ENDPOINT_IP}"
+    [[ "${bind}" != :: ]] || expected="[${expected}]"
+    run command bash "${BATS_TEST_TMPDIR}/deploy.sh"
+    assert_success
+    run cat "${BATS_TEST_TMPDIR}/units/soc-mcp-wazuh.service"
+    assert_output --partial "--port \${PORT} --host ${bind} --allowed-host \"${expected}:\${PORT}\" -- /usr/bin/node dist/mcp-bin.js"
+    jq -e --arg url "http://${expected}:3001/sse" '.mcp_endpoints[0].url == $url' "${SOC_STATE_DIR}/state/mcp.json"
+    [[ ! -e "${PIN_CALLS}" ]]
+  done
+}
+
+@test "generated concrete units keep DNS rebinding defaults without extra Host allowances" {
+  mock_deploy
+  local bind
+  for bind in 127.0.0.1 2001:db8::10; do
+    export SOC_MCP_BIND_HOST="${bind}"
+    run command bash "${BATS_TEST_TMPDIR}/deploy.sh"
+    assert_success
+    run cat "${BATS_TEST_TMPDIR}/units/soc-mcp-wazuh.service"
+    assert_output --partial "--port \${PORT} --host ${bind} -- /usr/bin/node dist/mcp-bin.js"
+    [[ "${output}" != *--allowed-host* ]]
+  done
+}
+
+@test "active services still reinstall verified proxy on wrong version or failed lookup" {
+  mock_deploy
+  local version fixture_hash
+  fixture_hash="$(sha256sum "${PIN_PROXY_FIXTURE}" | awk '{print $1}')"
+  sed -i -E "s/readonly MCP_PROXY_SHA256=\"[0-9a-f]+\"/readonly MCP_PROXY_SHA256=\"${fixture_hash}\"/" "${BATS_TEST_TMPDIR}/deploy.sh"
+  for version in 'mcp-proxy 0.14.0' 'mcp-proxy 0.15.0'; do
+    export PIN_INSTALLED_VERSION="${version}"
+    export PIN_VERSION_EXIT=0
+    [[ "${version}" != 'mcp-proxy 0.15.0' ]] || export PIN_VERSION_EXIT=1
+    rm -f "${PIN_CALLS}"
+    run command bash "${BATS_TEST_TMPDIR}/deploy.sh"
+    assert_failure
+    grep -q '^download .*mcp-proxy==0.15.0' "${PIN_CALLS}"
+    grep -q '^install --quiet --force-reinstall .*/mcp_proxy-0.15.0-py3-none-any.whl mcp-proxy==0.15.0$' "${PIN_CALLS}"
+  done
+}
+
+@test "SSE assertion accepts only HTTP 200 including a streaming timeout" {
+  local fixture="${BATS_TEST_TMPDIR}/result.json"
+  jq -n '{components:[{name:"mcp",status:"deployed",host_ip:"192.0.2.10",mcp_endpoints:[range(3001;3010)|{name:(tostring),url:("http://192.0.2.10:"+tostring+"/sse"),token:"fixture"}]}]}' > "${fixture}"
+  curl() { printf '%s' "${PIN_HTTP_CODE}"; return "${PIN_CURL_EXIT}"; }
+  sleep() { :; }
+  export -f curl sleep
+  local code
+  for code in 200 421 404 500 000; do
+    export PIN_HTTP_CODE="${code}" PIN_CURL_EXIT=0
+    [[ "${code}" != 200 ]] || export PIN_CURL_EXIT=28
+    run command bash "${REPO_ROOT}/tests/integration/assert-mcp.sh" "${fixture}"
+    if [[ "${code}" == 200 ]]; then assert_success; else assert_failure; fi
+  done
 }
