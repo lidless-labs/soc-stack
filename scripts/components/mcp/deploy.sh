@@ -10,6 +10,10 @@ set -euo pipefail
 STATE_FILE="${SOC_STATE_DIR}/state/${SOC_COMPONENT}.json"
 SECRETS_DIR="${SOC_STATE_DIR}/secrets"
 INSTALL_DIR="/opt/soc-mcp"
+# PyPI release wheel, Python >=3.10, platform-independent. Verified 2026-11-28.
+# Use --host/--port; deprecated SSE aliases are ineffective in this release.
+readonly MCP_PROXY_VERSION="0.15.0"
+readonly MCP_PROXY_SHA256="615d6bce70e20beb26de5d3a9caa5ceca70148b6962cb88fb800866f83b00b7a"
 mkdir -p "${SOC_STATE_DIR}/state" "${SECRETS_DIR}" "${INSTALL_DIR}"
 chmod 700 "${SECRETS_DIR}" 2>/dev/null || true
 
@@ -96,24 +100,44 @@ EOF
     apt-get update -qq
     apt-get install -y -qq nodejs
   fi
+fi
 
-  # Install mcp-proxy: bridges stdio MCP servers to SSE endpoints.
-  # The MCP server repos use stdio transport (the primary MCP transport,
-  # what Claude Desktop uses directly). mcp-proxy wraps each as an SSE endpoint
-  # so remote MCP clients can connect over HTTP.
-  if [[ ! -x /usr/local/bin/mcp-proxy ]]; then
-    log "installing mcp-proxy (stdio <-> SSE bridge) into /opt/mcp-proxy venv"
-    python3 -m venv /opt/mcp-proxy
-    /opt/mcp-proxy/bin/pip install --quiet --upgrade pip
-    /opt/mcp-proxy/bin/pip install --quiet mcp-proxy
-    ln -sf /opt/mcp-proxy/bin/mcp-proxy /usr/local/bin/mcp-proxy
+# Install mcp-proxy: bridges stdio MCP servers to SSE endpoints.
+# The MCP server repos use stdio transport (the primary MCP transport,
+# what Claude Desktop uses directly). mcp-proxy wraps each as an SSE endpoint
+# so remote MCP clients can connect over HTTP.
+if ! proxy_version="$(/usr/local/bin/mcp-proxy --version 2>/dev/null)" \
+  || [[ "${proxy_version}" != "mcp-proxy ${MCP_PROXY_VERSION}" ]]; then
+  log "installing mcp-proxy (stdio <-> SSE bridge) into /opt/mcp-proxy venv"
+  python3 -m venv /opt/mcp-proxy
+  proxy_tmp="$(mktemp -d)"
+  # Download one exact wheel without executing package code, then verify before
+  # pip installs it or resolves dependencies. Never upgrade pip implicitly.
+  /opt/mcp-proxy/bin/pip download --quiet --no-deps --only-binary=:all: \
+    --dest "${proxy_tmp}" "mcp-proxy==${MCP_PROXY_VERSION}"
+  proxy_wheel="${proxy_tmp}/mcp_proxy-${MCP_PROXY_VERSION}-py3-none-any.whl"
+  if ! printf '%s  %s\n' "${MCP_PROXY_SHA256}" "${proxy_wheel}" | sha256sum --check --status; then
+    rm -rf "${proxy_tmp}"
+    write_failed "mcp-proxy ${MCP_PROXY_VERSION} SHA-256 mismatch; refusing installation"
   fi
+  /opt/mcp-proxy/bin/pip install --quiet --force-reinstall "${proxy_wheel}" "mcp-proxy==${MCP_PROXY_VERSION}"
+  rm -rf "${proxy_tmp}"
+  ln -sf /opt/mcp-proxy/bin/mcp-proxy /usr/local/bin/mcp-proxy
 fi
 
 IP="$(hostname -I | awk '{print $1}')"
 ENDPOINT_HOST="${SOC_MCP_BIND_HOST}"
 if [[ "${ENDPOINT_HOST}" == "0.0.0.0" || "${ENDPOINT_HOST}" == "::" ]]; then
   ENDPOINT_HOST="${IP}"
+fi
+# IPv6 literals need brackets in both URLs and the exact allowed Host header.
+if [[ "${ENDPOINT_HOST}" == *:* && "${ENDPOINT_HOST}" != \[*\] ]]; then
+  ENDPOINT_HOST="[${ENDPOINT_HOST}]"
+fi
+proxy_host_args=""
+if [[ "${SOC_MCP_BIND_HOST}" == "0.0.0.0" || "${SOC_MCP_BIND_HOST}" == "::" ]]; then
+  # Preserve PORT for systemd's EnvironmentFile expansion, just like --port.
+  proxy_host_args=" --allowed-host \"${ENDPOINT_HOST}:\${PORT}\""
 fi
 ENDPOINTS_JSON='[]'
 
@@ -159,6 +183,7 @@ for name in "${MCP_SERVERS[@]}"; do
     {
       echo "# Populated by integrate.sh after peer components come up."
       echo "PORT=${port}"
+      echo "MCP_PROXY_AUTH_TOKEN=${token}"
       echo "MCP_BEARER_TOKEN=${token}"
       echo "MCP_TRANSPORT=sse"
       # placeholders for the per-server env keys
@@ -169,6 +194,14 @@ for name in "${MCP_SERVERS[@]}"; do
     } > "${env_file}"
     chmod 600 "${env_file}"
   fi
+  # mcp-proxy 0.15 enables bearer auth only from MCP_PROXY_AUTH_TOKEN. Earlier
+  # deploys wrote only MCP_BEARER_TOKEN, so set it on existing files as well.
+  # Rebuild rather than sed, matching integrate.sh: values never enter an expression.
+  env_tmp="$(mktemp "${env_file}.XXXXXX")"
+  grep -v '^MCP_PROXY_AUTH_TOKEN=' "${env_file}" > "${env_tmp}" || true
+  printf 'MCP_PROXY_AUTH_TOKEN=%s\n' "${token}" >> "${env_tmp}"
+  chmod 600 "${env_tmp}"
+  mv "${env_tmp}" "${env_file}"
 
   unit="/etc/systemd/system/soc-mcp-${name}.service"
   cat > "${unit}" <<UEOF
@@ -180,7 +213,7 @@ After=network.target
 Type=simple
 EnvironmentFile=${env_file}
 WorkingDirectory=${dest}
-ExecStart=/usr/local/bin/mcp-proxy --sse-port \${PORT} --sse-host ${SOC_MCP_BIND_HOST} -- /usr/bin/node ${entry_point}
+ExecStart=/usr/local/bin/mcp-proxy --port \${PORT} --host ${SOC_MCP_BIND_HOST}${proxy_host_args:-} -- /usr/bin/node ${entry_point}
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true

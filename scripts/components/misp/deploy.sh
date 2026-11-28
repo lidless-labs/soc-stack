@@ -109,7 +109,8 @@ MISP_DB_ROOT_PASS="$(get_or_create_secret misp-db-root)"
 cat > "${STACK_DIR}/docker-compose.yml" <<COMPOSE_EOF
 services:
   misp-core:
-    image: ghcr.io/misp/misp-docker/misp-core:latest
+    # Verified 2026-11-28 from the official registry; see docs/operations/artifact-pins.md.
+    image: ghcr.io/misp/misp-docker/misp-core:v2.4.198@sha256:9d1208e64756f1ef2e2f64c9d746fd64e9d715f838fccbb4dab9b8043b85e64e
     hostname: misp
     restart: unless-stopped
     ports:
@@ -135,7 +136,8 @@ services:
       start_period: 120s
 
   db:
-    image: mariadb:10.11
+    # Verified 2026-11-28 from the official registry; see docs/operations/artifact-pins.md.
+    image: mariadb:10.11@sha256:aed943ea1f5904cc600bc1459fb25fe09b1a4cf76b6c1ef9a65af57a8b9f1738
     hostname: db
     restart: unless-stopped
     environment:
@@ -156,12 +158,14 @@ services:
       start_period: 30s
 
   redis:
-    image: redis:7-alpine
+    # Verified 2026-11-28 from the official registry; see docs/operations/artifact-pins.md.
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     hostname: redis
     restart: unless-stopped
 
   misp-modules:
-    image: ghcr.io/misp/misp-docker/misp-modules:latest
+    # Verified 2026-11-28 from the official registry; see docs/operations/artifact-pins.md.
+    image: ghcr.io/misp/misp-docker/misp-modules:v2.4.198@sha256:f346f82217db9aa40ac384352e98d21fb624a6c31412fa14b0cbf18630316d10
     restart: unless-stopped
     depends_on:
       - misp-core

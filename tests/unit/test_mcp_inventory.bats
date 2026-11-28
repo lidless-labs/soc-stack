@@ -53,7 +53,7 @@ load helpers/load.bash
     eval "${template}"
     run cat "${unit}"
     [[ "${status}" -eq 0 ]]
-    [[ "${output}" == *"ExecStart=/usr/local/bin/mcp-proxy --sse-port \${PORT} --sse-host 127.0.0.1 -- /usr/bin/node ${entry_point}"* ]]
+    [[ "${output}" == *"ExecStart=/usr/local/bin/mcp-proxy --port \${PORT} --host 127.0.0.1 -- /usr/bin/node ${entry_point}"* ]]
   done
 }
 
@@ -148,6 +148,7 @@ make_mcp_fixture() {
         -e "s|/etc/soc-mcp|${MCP_FIXTURE}/env|g" \
         -e "s|/etc/systemd/system|${MCP_FIXTURE}/units|g" \
         -e "s|/etc/soc-stack|${MCP_FIXTURE}/credentials|g" \
+        -e "s|/usr/local/bin/mcp-proxy|${MCP_FIXTURE}/bin/mcp-proxy|g" \
         "${REPO_ROOT}/scripts/components/mcp/${script}" > "${MCP_FIXTURE}/scripts/${script}"
   done
   cat > "${MCP_FIXTURE}/bin/stub" <<'STUB'
@@ -168,6 +169,7 @@ case "${cmd}" in
   npm) ;;
   git) if [[ "$1" == clone ]]; then mkdir -p "${@: -1}/.git"; fi ;;
   hostname) echo 192.0.2.1 ;;
+  mcp-proxy) echo "mcp-proxy 0.15.0" ;;
   node) echo v22.0.0 ;;
   openssl) echo fixture-token ;;
   pct)
@@ -181,7 +183,7 @@ case "${cmd}" in
 esac
 STUB
   chmod +x "${MCP_FIXTURE}/bin/stub"
-  for script in systemctl npm git hostname node openssl pct curl apt-get; do
+  for script in systemctl npm git hostname node openssl pct curl apt-get mcp-proxy; do
     ln -s stub "${MCP_FIXTURE}/bin/${script}"
   done
   export PATH="${MCP_FIXTURE}/bin:${PATH}"
@@ -290,8 +292,14 @@ STUB
   mkdir -p "${BATS_TEST_TMPDIR}/http-bin"
   cat > "${BATS_TEST_TMPDIR}/http-bin/curl" <<'STUB'
 #!/usr/bin/env bash
-printf '%s\n' "${*: -1}" >> "${MCP_HTTP_CALLS}"
-printf 200
+for arg in "$@"; do
+  if [[ "${arg}" == "Authorization: Bearer fixture" ]]; then
+    printf '%s\n' "${*: -1}" >> "${MCP_HTTP_CALLS}"
+    printf 200
+    exit 0
+  fi
+done
+printf 401
 STUB
   chmod +x "${BATS_TEST_TMPDIR}/http-bin/curl"
   for count in 7 9; do
@@ -303,11 +311,40 @@ STUB
     : > "${MCP_HTTP_CALLS}"
     run env PATH="${BATS_TEST_TMPDIR}/http-bin:${PATH}" bash "${REPO_ROOT}/tests/integration/assert-mcp.sh" "${result}"
     assert_success
-    assert_output --partial "all ${count} MCP SSE endpoints responding"
+    assert_output --partial "all ${count} MCP SSE endpoints enforce their bearer token"
     diff <(jq -r '.components[0].mcp_endpoints[].url' "${result}") "${MCP_HTTP_CALLS}"
   done
   printf '{"components":[{"name":"mcp","status":"deployed","mcp_endpoints":[]}]}' > "${result}"
   run bash "${REPO_ROOT}/tests/integration/assert-mcp.sh" "${result}"
   assert_failure
   assert_output --partial 'missing or empty mcp_endpoints'
+}
+
+@test "MCP env files set the bearer variable mcp-proxy reads, on new and existing files" {
+  local block name port env_keys token env_file
+  block="$(sed -n '/^  env_file="\/etc\/soc-mcp\/${name}.env"$/,/^  mv "${env_tmp}" "${env_file}"$/p' "${REPO_ROOT}/scripts/components/mcp/deploy.sh")"
+  [[ -n "${block}" ]]
+  block="${block//\/etc\/soc-mcp/${BATS_TEST_TMPDIR}/soc-mcp}"
+  name=wazuh port=3001 env_keys="WAZUH_URL,WAZUH_USER"
+
+  # Fresh install writes the variable once.
+  token=aa11
+  eval "${block}"
+  env_file="${BATS_TEST_TMPDIR}/soc-mcp/wazuh.env"
+  [[ "$(grep -c '^MCP_PROXY_AUTH_TOKEN=aa11$' "${env_file}")" -eq 1 ]]
+
+  # An earlier deploy wrote only MCP_BEARER_TOKEN plus integrated credentials.
+  printf 'PORT=3001\nMCP_BEARER_TOKEN=bb22\nWAZUH_URL=https://wazuh.example.invalid\n' > "${env_file}"
+  token=bb22
+  eval "${block}"
+  [[ "$(grep -c '^MCP_PROXY_AUTH_TOKEN=' "${env_file}")" -eq 1 ]]
+  grep -q '^MCP_PROXY_AUTH_TOKEN=bb22$' "${env_file}"
+  grep -q '^WAZUH_URL=https://wazuh.example.invalid$' "${env_file}"
+
+  # A stale value is replaced, not duplicated.
+  token=cc33
+  eval "${block}"
+  [[ "$(grep -c '^MCP_PROXY_AUTH_TOKEN=' "${env_file}")" -eq 1 ]]
+  grep -q '^MCP_PROXY_AUTH_TOKEN=cc33$' "${env_file}"
+  [[ "$(stat -c '%a' "${env_file}")" == 600 ]]
 }
