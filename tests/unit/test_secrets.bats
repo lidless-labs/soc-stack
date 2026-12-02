@@ -23,6 +23,44 @@ setup() {
   [[ ${#output} -eq 40 ]]
 }
 
+@test "gen_password completes under errexit and pipefail if its producer gets SIGPIPE" {
+  run bash -e -o pipefail -c '
+    source "${REPO_ROOT}/scripts/lib/secrets.sh"
+    tr() { printf "Ab_+=.-0"; return 141; }
+    pw="$(gen_password 08)"
+    [[ "$pw" == "Ab_+=.-0" ]]
+  '
+  assert_success
+}
+
+@test "gen_password rejects short output without returning a partial password" {
+  run bash -o pipefail -c '
+    source "${REPO_ROOT}/scripts/lib/secrets.sh"
+    tr() { printf "Ab_"; }
+    gen_password 8
+  '
+  assert_failure
+  assert_output ""
+}
+
+@test "Cortex first-run password record uses a 16-byte salt and keeps its digest format" {
+  local password_record
+  # Execute only the local credential preparation block with deterministic entropy.
+  password_record="$(sed -n '/^CORTEX_ADMIN_PASS=/,/^CORTEX_PW_STORED=/p' \
+    "${REPO_ROOT}/scripts/components/thehive-cortex/deploy.sh")"
+  run bash -e -o pipefail -c '
+    openssl() {
+      [[ "$1" == rand && "$2" == -hex ]] || return 1
+      printf "%0*d\n" "$(($3 * 2))" 0
+    }
+    eval "$1"
+    [[ "${CORTEX_PW_STORED}" =~ ^[[:xdigit:]]{32},[[:xdigit:]]{64}$ ]]
+    digest="$(printf "%s%s" "${CORTEX_PW_SALT}" "${CORTEX_ADMIN_PASS}" | sha256sum)"
+    [[ "${CORTEX_PW_STORED}" == "${CORTEX_PW_SALT},${digest%% *}" ]]
+  ' _ "${password_record}"
+  assert_success
+}
+
 @test "gen_password produces only safe chars (alnum + a few specials, no shell metacharacters)" {
   for _ in 1 2 3 4 5; do
     pw="$(gen_password 64)"

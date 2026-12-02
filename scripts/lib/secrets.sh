@@ -9,14 +9,18 @@
 # Emits an alnum + safe-special password of given length (default 24).
 # Safe chars only - no shell metacharacters that would need quoting.
 #
-# Implementation note: head closes its stdin after reading <len> bytes,
-# which causes tr to get SIGPIPE and write a "Broken pipe" error to stderr.
-# In some environments (CI in particular) that error stream interleaves with
-# the stdout capture. We discard tr's stderr to keep the output clean.
 gen_password() {
   local len="${1:-24}"
   local charset='A-Za-z0-9_+=.-'
-  LC_ALL=C tr -dc "${charset}" </dev/urandom 2>/dev/null | head -c "${len}"
+  local password
+  # head closes the pipe once it has enough bytes, which can SIGPIPE tr.
+  password="$(
+    set -o pipefail
+    LC_ALL=C tr -dc "${charset}" </dev/urandom 2>/dev/null | head -c "${len}" ||
+      [[ "${PIPESTATUS[0]}" == 141 && "${PIPESTATUS[1]}" == 0 ]]
+  )" || return 1
+  [ "${#password}" -eq "${len}" ] || return 1
+  printf '%s' "${password}"
 }
 
 # store_secret <name> <value>
