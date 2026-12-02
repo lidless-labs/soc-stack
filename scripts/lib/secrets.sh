@@ -12,15 +12,19 @@
 gen_password() {
   local len="${1:-24}"
   local charset='A-Za-z0-9_+=.-'
-  local password
-  # head closes the pipe once it has enough bytes, which can SIGPIPE tr.
+  local length read_bytes password
+  [[ "${len}" =~ ^[0-9]+$ ]] && [ "${len}" -ge 0 ] || return 1
+  length=$((10#${len}))
+  [ "${length}" -gt 0 ] || return 0
+  # Read a finite sample with room for rejected characters, then let tr drain it.
+  read_bytes=$((length * 8 + 256))
+  ((read_bytes >= 256 && (read_bytes - 256) / 8 == length)) || return 1
   password="$(
     set -o pipefail
-    LC_ALL=C tr -dc "${charset}" </dev/urandom 2>/dev/null | head -c "${len}" ||
-      [[ "${PIPESTATUS[0]}" == 141 && "${PIPESTATUS[1]}" == 0 ]]
+    head -c "${read_bytes}" /dev/urandom | LC_ALL=C tr -dc "${charset}"
   )" || return 1
-  [ "${#password}" -eq "${len}" ] || return 1
-  printf '%s' "${password}"
+  [ "${#password}" -ge "${length}" ] || return 1
+  printf '%s' "${password:0:length}"
 }
 
 # store_secret <name> <value>

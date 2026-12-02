@@ -23,14 +23,24 @@ setup() {
   [[ ${#output} -eq 40 ]]
 }
 
-@test "gen_password completes under errexit and pipefail if its producer gets SIGPIPE" {
+@test "gen_password completes under errexit and pipefail with SIGPIPE ignored" {
   run bash -e -o pipefail -c '
+    trap "" PIPE
     source "${REPO_ROOT}/scripts/lib/secrets.sh"
-    tr() { printf "Ab_+=.-0"; return 141; }
     pw="$(gen_password 08)"
-    [[ "$pw" == "Ab_+=.-0" ]]
+    [[ ${#pw} -eq 8 && "$pw" =~ ^[A-Za-z0-9_+=.-]+$ ]]
   '
   assert_success
+}
+
+@test "gen_password rejects a filter failure without returning a password" {
+  run bash -e -o pipefail -c '
+    source "${REPO_ROOT}/scripts/lib/secrets.sh"
+    tr() { cat > /dev/null; printf "Ab_+=.-0"; return 1; }
+    gen_password 08
+  '
+  assert_failure
+  assert_output ""
 }
 
 @test "gen_password rejects short output without returning a partial password" {
