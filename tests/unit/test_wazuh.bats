@@ -1,0 +1,319 @@
+#!/usr/bin/env bats
+
+load helpers/load.bash
+
+setup() {
+  export SOC_STATE_DIR="${BATS_TEST_TMPDIR}/soc"
+  export TMPDIR="${BATS_TEST_TMPDIR}/tmp"
+  export WAZUH_TEST_DIR="${BATS_TEST_TMPDIR}/manager"
+  export CALLS="${BATS_TEST_TMPDIR}/calls"
+  mkdir -p "${SOC_STATE_DIR}/state" "${TMPDIR}" "${WAZUH_TEST_DIR}"
+}
+
+mock_deploy() {
+  systemctl() { [[ "$1" == is-active ]] && { [[ "${ALREADY_RUNNING:-0}" == 1 ]] || [[ -f "${WAZUH_TEST_DIR}/installed" ]]; }; }
+  apt-get() { :; }
+  hostname() { printf '192.0.2.10\n'; }
+  sha256sum() { [[ "$1" == --check ]] && cat >/dev/null; }
+  bash() { [[ "$*" != *--wazuh-dashboard* ]] || touch "${WAZUH_TEST_DIR}/installed"; }
+  curl() {
+    if [[ "$1" == -fsSL ]]; then
+      touch -- "$4"
+      return
+    fi
+    local header expected
+    IFS= read -r header || return 79
+    case "${*: -1}" in
+      *:55000/security/user/authenticate)
+        printf 'api-auth\n' >> "${CALLS}"
+        expected="$(printf 'wazuh:api-fixture' | base64 -w0)"
+        [[ "${header}" == "Authorization: Basic ${expected}" ]] || return 79
+        [[ "${DENY_API:-0}" == 0 ]] || return 22
+        printf '{"data":{"token":"fixture"},"error":0}\n'
+        ;;
+      *:9200/)
+        printf 'indexer-auth\n' >> "${CALLS}"
+        expected="$(printf 'admin:dashboard-fixture' | base64 -w0)"
+        [[ "${header}" == "Authorization: Basic ${expected}" ]]
+        ;;
+      *) return 79 ;;
+    esac
+  }
+  export -f systemctl apt-get hostname sha256sum bash curl
+  # Redirect the standalone deploy script's work and extraction paths into the fixture.
+  sed -e 's|cd /root|cd "${WAZUH_TEST_DIR}"|' \
+      -e 's|/tmp/wazuh-install-files/|"${TMPDIR}"/wazuh-install-files/|g' \
+      -e 's| -C /tmp/| -C "${TMPDIR}"|' \
+      "${REPO_ROOT}/scripts/components/wazuh/deploy.sh" > "${BATS_TEST_TMPDIR}/deploy.sh"
+}
+
+password_archive() {
+  mkdir -p "${BATS_TEST_TMPDIR}/wazuh-install-files"
+  cat > "${BATS_TEST_TMPDIR}/wazuh-install-files/wazuh-passwords.txt"
+  tar -cf "${WAZUH_TEST_DIR}/wazuh-install-files.tar" -C "${BATS_TEST_TMPDIR}" wazuh-install-files
+}
+
+valid_password_archive() {
+  password_archive <<'PASSWORDS'
+  indexer_username: 'admin'
+  indexer_password: 'dashboard-fixture'
+  api_username: 'wazuh'
+  api_password: 'api-fixture'
+PASSWORDS
+}
+
+@test "Wazuh fails deployment when the archive lacks the admin password" {
+  mock_deploy
+  password_archive <<'PASSWORDS'
+  indexer_username: 'admin'
+  indexer_password: ''
+  api_username: 'wazuh'
+  api_password: 'api-fixture'
+PASSWORDS
+  run command bash "${BATS_TEST_TMPDIR}/deploy.sh"
+  assert_failure
+  assert_output --partial 'Wazuh dashboard admin password is missing'
+  jq -e '.status == "failed"' "${SOC_STATE_DIR}/state/wazuh.json"
+  [[ ! -e "${SOC_STATE_DIR}/secrets/wazuh-admin.txt" ]]
+  [[ ! -e "${TMPDIR}/wazuh-install-files" ]]
+}
+
+@test "Wazuh fails deployment when the API rejects the extracted credential" {
+  mock_deploy
+  valid_password_archive
+  export DENY_API=1
+  run command bash "${BATS_TEST_TMPDIR}/deploy.sh"
+  assert_failure
+  assert_output --partial 'Wazuh API authentication failed'
+  [[ "$(cat "${CALLS}")" == api-auth ]]
+  jq -e '.status == "failed"' "${SOC_STATE_DIR}/state/wazuh.json"
+  [[ ! -e "${TMPDIR}/wazuh-install-files" ]]
+  [[ "${output}" != *api-fixture* && "${output}" != *dashboard-fixture* ]]
+}
+
+@test "Wazuh publishes separate verified credentials without extracting files to disk" {
+  mock_deploy
+  valid_password_archive
+  run command bash "${BATS_TEST_TMPDIR}/deploy.sh"
+  assert_success
+  jq -e '.status == "deployed"
+    and .credentials == {user: "admin", password: "dashboard-fixture"}
+    and .api_credentials == {user: "wazuh", password: "api-fixture"}' "${SOC_STATE_DIR}/state/wazuh.json"
+  [[ "$(cat "${CALLS}")" == $'api-auth\nindexer-auth' ]]
+  [[ "$(stat -c %a "${SOC_STATE_DIR}/secrets/wazuh-api.txt")" == 600 ]]
+  [[ "$(stat -c %a "${SOC_STATE_DIR}/state/wazuh.json")" == 600 ]]
+  [[ ! -e "${TMPDIR}/wazuh-install-files" ]]
+  [[ "${output}" != *api-fixture* && "${output}" != *dashboard-fixture* ]]
+}
+
+@test "Wazuh revalidates saved API credentials when refreshing running services" {
+  mock_deploy
+  export ALREADY_RUNNING=1 DENY_API=1
+  mkdir "${SOC_STATE_DIR}/secrets"
+  printf %s 'dashboard-fixture' > "${SOC_STATE_DIR}/secrets/wazuh-admin.txt"
+  printf %s 'api-fixture' > "${SOC_STATE_DIR}/secrets/wazuh-api.txt"
+  run command bash "${BATS_TEST_TMPDIR}/deploy.sh"
+  assert_failure
+  assert_output --partial 'Wazuh API authentication failed'
+  jq -e '.status == "failed"' "${SOC_STATE_DIR}/state/wazuh.json"
+}
+
+mock_agent() {
+  printf '%s\n' '{"status":"deployed","lxc":{"vmid":100},"agent_endpoint":"192.0.2.10:1515"}' > "${SOC_STATE_DIR}/state/wazuh.json"
+  printf '%s\n' '{"status":"deployed","lxc":{"vmid":101}}' > "${SOC_STATE_DIR}/state/zeek-suricata.json"
+  mkdir -p "${BATS_TEST_TMPDIR}/apt"
+  export AGENT_TEST_DIR="${BATS_TEST_TMPDIR}"
+  curl() { printf 'fixture signing key\n'; }
+  gpg() { cat >/dev/null; }
+  apt-get() {
+    printf 'apt-get %s\n' "$*" >> "${CALLS}"
+    if [[ "$1" == install ]]; then
+      [[ "${FAIL_STEP:-}" != install ]] || return 1
+      printf '%s' "${*: -1}" > "${AGENT_TEST_DIR}/package"
+    fi
+  }
+  apt-mark() { printf 'apt-mark %s\n' "$*" >> "${CALLS}"; }
+  systemctl() {
+    printf 'systemctl %s\n' "$*" >> "${CALLS}"
+    [[ "${FAIL_STEP:-}" != start ]]
+  }
+  dpkg-query() {
+    [[ -f "${AGENT_TEST_DIR}/package" ]] || return 1
+    printf 'installed %s' "$(sed 's/^wazuh-agent=//' "${AGENT_TEST_DIR}/package")"
+  }
+  sleep() { :; }
+  pct() {
+    [[ "$1 $2 $3" == 'exec 101 --' ]] || return 79
+    shift 3
+    case "$1" in
+      test) return 1 ;;
+      grep)
+        # Zeek inputs are already configured. The connection check is separate.
+        [[ "$2" != -Fxq || "${AGENT_STATUS:-connected}" == connected ]]
+        ;;
+      dpkg-query|apt-mark|systemctl) "$@" ;;
+      bash)
+        shift
+        local flags="$1" remote
+        if [[ "$1" == -c ]]; then
+          remote="$2"
+          shift 2
+        else
+          [[ "$2 $3 $4" == "pipefail -c "* ]] || return 79
+          remote="$4"
+          shift 4
+        fi
+        remote="${remote//\/etc\/apt\/sources.list.d/${AGENT_TEST_DIR}/apt}"
+        if [[ "${flags}" == -c ]]; then
+          command bash -c "${remote}" "$@"
+        else
+          command bash "${flags}" pipefail -c "${remote}" "$@"
+        fi
+        ;;
+      /var/ossec/bin/wazuh-control) printf 'wazuh-agentd is running...\n' ;;
+      *) return 79 ;;
+    esac
+  }
+  export -f pct curl gpg apt-get apt-mark systemctl dpkg-query sleep
+}
+
+run_agent() {
+  run command bash "${REPO_ROOT}/scripts/components/zeek-suricata/integrate.sh"
+}
+
+@test "Zeek installs and holds the Wazuh agent at the manager pin" {
+  mock_agent
+  run_agent
+  assert_success
+  grep -Fxq 'apt-get install -y -qq wazuh-agent=4.9.2-1' "${CALLS}"
+  grep -Fxq 'apt-mark hold wazuh-agent' "${CALLS}"
+}
+
+@test "Zeek reports Wazuh agent install failures" {
+  mock_agent
+  export FAIL_STEP=install
+  run_agent
+  assert_failure
+  assert_output --partial 'Wazuh agent installation failed'
+  ! grep -q '^systemctl' "${CALLS}"
+}
+
+@test "Zeek reports Wazuh agent start failures" {
+  mock_agent
+  export FAIL_STEP=start
+  run_agent
+  assert_failure
+  assert_output --partial 'Wazuh agent failed to start'
+}
+
+@test "Zeek reports a running agent that never connects" {
+  mock_agent
+  export AGENT_STATUS=disconnected
+  run_agent
+  assert_failure
+  assert_output --partial 'Wazuh agent did not connect'
+}
+
+@test "Zeek reruns start and verify the pinned agent without reinstalling" {
+  mock_agent
+  printf '4.9.2-1' > "${AGENT_TEST_DIR}/package"
+  run_agent
+  assert_success
+  grep -Fxq 'systemctl enable --now wazuh-agent' "${CALLS}"
+  ! grep -q '^apt-get' "${CALLS}"
+}
+
+@test "Zeek reports a preexisting agent at a different version" {
+  mock_agent
+  printf '4.10.0-1' > "${AGENT_TEST_DIR}/package"
+  run_agent
+  assert_failure
+  assert_output --partial 'Wazuh agent version mismatch'
+  [[ ! -e "${CALLS}" ]]
+}
+
+mock_thehive() {
+  printf '%s\n' '{"status":"deployed","lxc":{"vmid":100}}' > "${SOC_STATE_DIR}/state/wazuh.json"
+  printf '%s\n' '{"status":"deployed","thehive":{"url":"http://192.0.2.20:9000","api_key":"fixture-key"}}' > "${SOC_STATE_DIR}/state/thehive-cortex.json"
+  pct() {
+    case "$1" in
+      push)
+        printf '%s\n' "$3" > "${CALLS}"
+        stat -c %a "$3" >> "${CALLS}"
+        [[ "${DENY_PUSH:-0}" == 0 ]]
+        ;;
+      exec) : ;;
+      *) return 79 ;;
+    esac
+  }
+  export -f pct
+  sed 's|/tmp/custom-thehive.py|${TMPDIR}/custom-thehive.py|' \
+    "${REPO_ROOT}/scripts/components/wazuh/integrate.sh" > "${BATS_TEST_TMPDIR}/integrate.sh"
+}
+
+@test "TheHive webhook script is private at push and cleaned up on success" {
+  mock_thehive
+  run command bash "${BATS_TEST_TMPDIR}/integrate.sh"
+  assert_success
+  local path mode
+  { read -r path; read -r mode; } < "${CALLS}"
+  [[ "${mode}" == 600 ]]
+  [[ "${path}" != "${TMPDIR}/custom-thehive.py" && ! -e "${path}" ]]
+}
+
+@test "TheHive webhook script is private at push and cleaned up on failure" {
+  mock_thehive
+  export DENY_PUSH=1
+  run command bash "${BATS_TEST_TMPDIR}/integrate.sh"
+  assert_failure
+  local path mode
+  { read -r path; read -r mode; } < "${CALLS}"
+  [[ "${mode}" == 600 ]]
+  [[ "${path}" != "${TMPDIR}/custom-thehive.py" && ! -e "${path}" ]]
+}
+
+mock_mcp() {
+  printf '%s\n' '{"status":"deployed","lxc":{"vmid":102},"mcp_endpoints":[{"name":"wazuh"}]}' > "${SOC_STATE_DIR}/state/mcp.json"
+  pct() {
+    case "$1" in
+      push) cp "$3" "${CALLS}" ;;
+      exec) [[ "$4" != cat ]] ;;
+      *) return 79 ;;
+    esac
+  }
+  export -f pct
+}
+
+@test "MCP gets the verified Wazuh API account instead of the dashboard account" {
+  mock_mcp
+  cat > "${SOC_STATE_DIR}/state/wazuh.json" <<'JSON'
+{"status":"deployed","api_url":"https://192.0.2.10:55000","credentials":{"user":"admin","password":"dashboard-fixture"},"api_credentials":{"user":"wazuh","password":"api-fixture"}}
+JSON
+  run command bash "${REPO_ROOT}/scripts/components/mcp/integrate.sh"
+  assert_success
+  grep -Fxq 'WAZUH_USER=wazuh' "${CALLS}"
+  grep -Fxq 'WAZUH_PASSWORD=api-fixture' "${CALLS}"
+}
+
+@test "MCP still reads the credential from older Wazuh state" {
+  mock_mcp
+  cat > "${SOC_STATE_DIR}/state/wazuh.json" <<'JSON'
+{"status":"deployed","api_url":"https://192.0.2.10:55000","credentials":{"user":"admin","password":"legacy-fixture"}}
+JSON
+  run command bash "${REPO_ROOT}/scripts/components/mcp/integrate.sh"
+  assert_success
+  grep -Fxq 'WAZUH_USER=admin' "${CALLS}"
+  grep -Fxq 'WAZUH_PASSWORD=legacy-fixture' "${CALLS}"
+}
+
+@test "Wazuh recovers the API credential from the archive on an older install" {
+  mock_deploy
+  export ALREADY_RUNNING=1
+  valid_password_archive
+  mkdir "${SOC_STATE_DIR}/secrets"
+  printf %s 'dashboard-fixture' > "${SOC_STATE_DIR}/secrets/wazuh-admin.txt"
+  run command bash "${BATS_TEST_TMPDIR}/deploy.sh"
+  assert_success
+  jq -e '.status == "deployed" and .api_credentials.user == "wazuh"' "${SOC_STATE_DIR}/state/wazuh.json"
+  [[ "$(cat "${CALLS}")" == $'api-auth\nindexer-auth' ]]
+}

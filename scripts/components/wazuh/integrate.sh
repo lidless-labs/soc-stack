@@ -54,7 +54,7 @@ fi
 log "configuring Wazuh -> TheHive webhook (vmid=${wazuh_vmid} -> ${thehive_url})"
 
 # Push the integration script into the Wazuh LXC
-INTEG_PY="/tmp/custom-thehive.py"
+INTEG_PY="$(mktemp)"
 trap 'rm -f "${INTEG_PY}"' EXIT
 cat > "${INTEG_PY}" <<PYEOF
 #!/usr/bin/env python3

@@ -53,8 +53,9 @@ write_env() {
 ws="${SOC_STATE_DIR}/state/wazuh.json"
 if [[ -f "${ws}" ]] && [[ "$(jq -r '.status' "${ws}")" == "deployed" ]]; then
   url="$(jq -r '.api_url' "${ws}")"
-  pw="$(jq -r '.credentials.password' "${ws}")"
-  write_env wazuh "WAZUH_URL=${url}" "WAZUH_USER=admin" "WAZUH_PASSWORD=${pw}"
+  wazuh_user="$(jq -r '(.api_credentials // .credentials).user // "admin"' "${ws}")"
+  pw="$(jq -r '(.api_credentials // .credentials).password' "${ws}")"
+  write_env wazuh "WAZUH_URL=${url}" "WAZUH_USER=${wazuh_user}" "WAZUH_PASSWORD=${pw}"
   log "wired wazuh-mcp"
 fi
 
