@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # scripts/components/dashboards/deploy.sh
-# Runs INSIDE the dashboards LXC. Idempotent. Installs Bro Hunter + Playbook Forge
+# Runs INSIDE the dashboards LXC. Idempotent. Installs Vervet + Hotwash
 # with nginx reverse proxy.
 #
 # Required env (set by orchestrator via pct exec):
@@ -60,8 +60,8 @@ install_nodejs_from_nodesource() {
   rm -f "${sources_dir}/nodesource.sources" "${keyring_dir}/nodesource.gpg"
   install -m 0755 -d "${keyring_dir}" "${sources_dir}"
   curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key \
-    | gpg --dearmor --yes -o "${keyring_dir}/nodesource.gpg"
-  chmod a+r "${keyring_dir}/nodesource.gpg"
+    | (umask 0077; gpg --dearmor --yes -o "${keyring_dir}/nodesource.gpg")
+  chmod 0644 "${keyring_dir}/nodesource.gpg"
   cat > "${sources_dir}/nodesource.sources" <<EOF
 Types: deb
 URIs: https://deb.nodesource.com/node_${NODE_MAJOR_VERSION}.x
@@ -74,34 +74,66 @@ EOF
   apt-get install -y -qq nodejs
 }
 
-# Repo + path constants
-BROHUNTER_REPO="https://github.com/solomonneas/bro-hunter.git"
-PLAYBOOKFORGE_REPO="https://github.com/solomonneas/playbook-forge.git"
-INSTALL_DIR="/opt/s3-dashboards"
-BROHUNTER_DIR="${INSTALL_DIR}/bro-hunter"
-PLAYBOOKFORGE_DIR="${INSTALL_DIR}/playbook-forge"
-BROHUNTER_PORT=5174
-PLAYBOOKFORGE_PORT=5177
+# Latest GitHub releases when pinned. Fetch the commit IDs, not the tags.
+VERVET_REPO="https://github.com/lidless-labs/vervet.git"
+VERVET_REF="924779ee369cdc3920dc89674552bf39d0814e2e" # v0.1.1
+HOTWASH_REPO="https://github.com/lidless-labs/hotwash.git"
+HOTWASH_REF="d008c0671798c4ee32f2630e23c2d042b66ea6eb" # v0.2.2
 
-# Idempotency: both services active AND nginx active?
-if systemctl is-active --quiet s3-bro-hunter 2>/dev/null \
-   && systemctl is-active --quiet s3-playbook-forge 2>/dev/null \
-   && systemctl is-active --quiet nginx 2>/dev/null; then
-  log "all services already running, refreshing state"
-  IP="$(hostname -I | awk '{print $1}')"
-  jq -n \
-    --arg ip "${IP}" \
-    --argjson bh_port "${BROHUNTER_PORT}" \
-    --argjson pf_port "${PLAYBOOKFORGE_PORT}" \
+INSTALL_DIR="/opt/s3-dashboards"
+VERVET_DIR="${INSTALL_DIR}/vervet"
+HOTWASH_DIR="${INSTALL_DIR}/hotwash"
+VERVET_PORT=5174
+HOTWASH_PORT=5177
+
+at_pinned_commit() {
+  local dir="$1" ref="$2" head
+  head="$(git -C "${dir}" rev-parse --verify HEAD 2>/dev/null)" && [[ "${head}" == "${ref}" ]]
+}
+
+checkout_dashboard() {
+  local name="$1" dir="$2" repo="$3" ref="$4"
+  log "checking out ${name}"
+  mkdir -p "${dir}"
+  if [[ ! -d "${dir}/.git" ]]; then
+    git -C "${dir}" init --quiet || write_failed "could not initialize ${name} source tree"
+  fi
+  git -C "${dir}" fetch --quiet --depth=1 "${repo}" "${ref}" \
+    || write_failed "could not fetch the pinned ${name} commit"
+  git -C "${dir}" checkout --quiet --detach --force FETCH_HEAD \
+    || write_failed "could not check out the pinned ${name} commit"
+  if ! at_pinned_commit "${dir}" "${ref}"; then
+    write_failed "${name} checkout does not match its pinned commit"
+  fi
+}
+
+write_deployed() {
+  local ip
+  ip="$(hostname -I | awk '{print $1}')"
+  jq -n --arg ip "${ip}" --arg vervet "${VERVET_REF}" --arg hotwash "${HOTWASH_REF}" \
     '{
       component: "dashboards",
       status: "deployed",
       host_ip: $ip,
-      bro_hunter_url: ("http://" + $ip + "/bro-hunter/"),
-      playbook_forge_url: ("http://" + $ip + "/playbook-forge/"),
-      services: ["nginx","s3-bro-hunter","s3-playbook-forge"]
+      vervet_url: ("http://" + $ip + "/vervet/"),
+      hotwash_url: ("http://" + $ip + "/hotwash/"),
+      revisions: {vervet: $vervet, hotwash: $hotwash},
+      services: ["nginx","s3-vervet","s3-hotwash"]
     }' > "${STATE_FILE}"
-  trap - ERR
+}
+
+# A running service alone does not prove its build used the current pin.
+if [[ -f "${STATE_FILE}" ]] \
+   && jq -e --arg vervet "${VERVET_REF}" --arg hotwash "${HOTWASH_REF}" \
+        '.status == "deployed" and .revisions == {vervet: $vervet, hotwash: $hotwash}' \
+        "${STATE_FILE}" >/dev/null \
+   && at_pinned_commit "${VERVET_DIR}" "${VERVET_REF}" \
+   && at_pinned_commit "${HOTWASH_DIR}" "${HOTWASH_REF}" \
+   && systemctl is-active --quiet s3-vervet 2>/dev/null \
+   && systemctl is-active --quiet s3-hotwash 2>/dev/null \
+   && systemctl is-active --quiet nginx 2>/dev/null; then
+  log "all services already running at pinned commits, refreshing state"
+  write_deployed
   exit 0
 fi
 
@@ -118,46 +150,33 @@ if nodejs_needs_install; then
 fi
 log "node $(node -v), npm $(npm -v)"
 
-mkdir -p "${INSTALL_DIR}"
+# Verify both source trees before executing any upstream build scripts.
+checkout_dashboard Vervet "${VERVET_DIR}" "${VERVET_REPO}" "${VERVET_REF}"
+checkout_dashboard Hotwash "${HOTWASH_DIR}" "${HOTWASH_REPO}" "${HOTWASH_REF}"
 
-# Clone or update Bro Hunter
-if [[ -d "${BROHUNTER_DIR}/.git" ]]; then
-  log "updating Bro Hunter"
-  git -C "${BROHUNTER_DIR}" pull --quiet
-else
-  log "cloning Bro Hunter"
-  git clone --quiet "${BROHUNTER_REPO}" "${BROHUNTER_DIR}"
-fi
-# Both repos keep their Vite app in web/ (root package.json lacks tsconfig)
-log "building Bro Hunter (web/ subdir)"
-cd "${BROHUNTER_DIR}/web"
-npm install --silent
-# Skip tsc typecheck (upstream has unused-var errors); run vite directly
-npx --yes vite build --outDir dist
+log "building Vervet from the repository root"
+cd "${VERVET_DIR}"
+# Vite prefixes the assets. React Router also needs that base for client routes.
+grep -q '^    <BrowserRouter>$' web/src/App.tsx
+sed -i 's/<BrowserRouter>/<BrowserRouter basename={import.meta.env.BASE_URL}>/' web/src/App.tsx
+npm ci --no-audit --no-fund
+npm run build -- --base /vervet/
 
-# Clone or update Playbook Forge
-if [[ -d "${PLAYBOOKFORGE_DIR}/.git" ]]; then
-  log "updating Playbook Forge"
-  git -C "${PLAYBOOKFORGE_DIR}" pull --quiet
-else
-  log "cloning Playbook Forge"
-  git clone --quiet "${PLAYBOOKFORGE_REPO}" "${PLAYBOOKFORGE_DIR}"
-fi
-log "building Playbook Forge (web/ subdir)"
-cd "${PLAYBOOKFORGE_DIR}/web"
-npm install --silent
-npx --yes vite build --outDir dist
+log "building Hotwash from web/"
+cd "${HOTWASH_DIR}/web"
+npm ci --no-audit --no-fund
+npm run build -- --base /hotwash/
 
-# Systemd unit: Bro Hunter (vite preview from web/ subdir)
-cat > /etc/systemd/system/s3-bro-hunter.service <<EOF
+# Vervet resolves Vite and its config from the repository root.
+cat > /etc/systemd/system/s3-vervet.service <<EOF
 [Unit]
-Description=S3 Stack - Bro Hunter
+Description=S3 Stack - Vervet
 After=network.target
 
 [Service]
 Type=simple
-WorkingDirectory=${BROHUNTER_DIR}/web
-ExecStart=npx vite preview --port ${BROHUNTER_PORT} --host 127.0.0.1
+WorkingDirectory=${VERVET_DIR}
+ExecStart=npm run preview -- --base /vervet/ --port ${VERVET_PORT} --host 127.0.0.1 --strictPort
 Restart=on-failure
 RestartSec=5
 Environment=NODE_ENV=production
@@ -171,16 +190,16 @@ ProtectControlGroups=true
 WantedBy=multi-user.target
 EOF
 
-# Systemd unit: Playbook Forge (vite preview from web/ subdir)
-cat > /etc/systemd/system/s3-playbook-forge.service <<EOF
+# Systemd unit: Hotwash (vite preview from web/ subdir)
+cat > /etc/systemd/system/s3-hotwash.service <<EOF
 [Unit]
-Description=S3 Stack - Playbook Forge
+Description=S3 Stack - Hotwash
 After=network.target
 
 [Service]
 Type=simple
-WorkingDirectory=${PLAYBOOKFORGE_DIR}/web
-ExecStart=npx vite preview --port ${PLAYBOOKFORGE_PORT} --host 127.0.0.1
+WorkingDirectory=${HOTWASH_DIR}/web
+ExecStart=npm run preview -- --base /hotwash/ --port ${HOTWASH_PORT} --host 127.0.0.1 --strictPort
 Restart=on-failure
 RestartSec=5
 Environment=NODE_ENV=production
@@ -195,33 +214,31 @@ WantedBy=multi-user.target
 EOF
 
 systemctl daemon-reload
-systemctl enable --now s3-bro-hunter
-systemctl enable --now s3-playbook-forge
+systemctl enable s3-vervet s3-hotwash
+systemctl restart s3-vervet s3-hotwash
 log "systemd services enabled and started"
 
 # Nginx reverse proxy config
 cat > /etc/nginx/sites-available/s3-dashboards <<'NGINXEOF'
 # S3 Stack - Custom Dashboards
-# Bro Hunter:     /bro-hunter/
-# Playbook Forge: /playbook-forge/
+# Vervet:  /vervet/
+# Hotwash: /hotwash/
 
 server {
     listen 80 default_server;
     server_name _;
 
-    location /bro-hunter/ {
-        proxy_pass http://127.0.0.1:5174/;
+    location /vervet/ {
+        proxy_pass http://127.0.0.1:5174;
         proxy_http_version 1.1;
-        proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 
-    location /playbook-forge/ {
-        proxy_pass http://127.0.0.1:5177/;
+    location /hotwash/ {
+        proxy_pass http://127.0.0.1:5177;
         proxy_http_version 1.1;
-        proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
@@ -236,24 +253,14 @@ NGINXEOF
 
 rm -f /etc/nginx/sites-enabled/default
 ln -sf /etc/nginx/sites-available/s3-dashboards /etc/nginx/sites-enabled/s3-dashboards
-nginx -t && systemctl reload nginx
+nginx -t
+systemctl reload nginx
 log "nginx configured"
 
 # Zeek log mount point (populated by integrate.sh bind-mount from Proxmox host)
 mkdir -p "${INSTALL_DIR}/zeek-logs"
 
-IP="$(hostname -I | awk '{print $1}')"
-
-jq -n \
-  --arg ip "${IP}" \
-  '{
-    component: "dashboards",
-    status: "deployed",
-    host_ip: $ip,
-    bro_hunter_url: ("http://" + $ip + "/bro-hunter/"),
-    playbook_forge_url: ("http://" + $ip + "/playbook-forge/"),
-    services: ["nginx","s3-bro-hunter","s3-playbook-forge"]
-  }' > "${STATE_FILE}"
+write_deployed
 
 log "dashboards deploy complete"
 trap - ERR

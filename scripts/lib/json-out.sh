@@ -32,22 +32,28 @@ state_set() {
   local f
   f="$(state_file "${component}")"
 
-  secure_dir "$(dirname "${f}")"
-  [[ -f "${f}" ]] || { echo '{}' > "${f}"; chmod 600 "${f}" 2>/dev/null || true; }
+  secure_dir "$(dirname "${f}")" || return 1
+  local input="${f}"
+  [[ -f "${f}" ]] || input=/dev/stdin
 
   # Try to parse value as JSON; if it fails, treat as string
   local jq_value
   if printf '%s' "${value}" | jq -e . >/dev/null 2>&1; then
     jq_value="${value}"
   else
-    jq_value="$(printf '%s' "${value}" | jq -R '.')"
+    jq_value="$(printf '%s' "${value}" | jq -R '.')" || return 1
   fi
 
   local tmp
-  tmp="$(mktemp)"
-  jq --argjson v "${jq_value}" "setpath(\"${key}\" | split(\".\"); \$v)" "${f}" > "${tmp}"
-  mv "${tmp}" "${f}"
-  chmod 600 "${f}" 2>/dev/null || true
+  # Stage the edit beside the destination so the rename stays atomic.
+  tmp="$(mktemp "${f}.XXXXXX")" || return 1
+  if jq -e --argjson v "${jq_value}" --arg k "${key}" \
+      'setpath($k | split("."); $v)' "${input}" <<< '{}' > "${tmp}" &&
+      mv -fT -- "${tmp}" "${f}"; then
+    return 0
+  fi
+  rm -f -- "${tmp}"
+  return 1
 }
 
 # state_get <component> <key>
@@ -90,10 +96,15 @@ component_secret_files_json() {
 
 redact_json() {
   jq '
+    def secret_key:
+      test("(password|passphrase|passwd|api_?key|token|secret|authorization|bearer|credentials?|private_?key)|(^|[^a-z0-9])(pw|pwd|pass)($|[^a-z0-9])"; "i")
+      or test("[a-z0-9](Pw|Pwd|Pass)$");
     def redact:
       if type == "object" then
         with_entries(
-          if (.key | test("(password|passphrase|api_?key|token|secret|authorization)"; "i")) then
+          if (.key | ascii_downcase) == "credentials" and (.value | type) == "object" then
+            .value |= redact
+          elif (.key | secret_key) then
             .value = "REDACTED"
           else
             .value |= redact
@@ -101,6 +112,8 @@ redact_json() {
         )
       elif type == "array" then
         map(redact)
+      elif type == "string" then
+        gsub("(?<user>://[^:/@[:space:]]+:)[^@/[:space:]]+@"; "\(.user)REDACTED@")
       else
         .
       end;

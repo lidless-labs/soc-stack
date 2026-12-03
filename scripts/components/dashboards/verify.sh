@@ -6,13 +6,13 @@ set -euo pipefail
 
 fail=0
 
-if ! systemctl is-active --quiet s3-bro-hunter 2>/dev/null; then
-  echo '[verify] s3-bro-hunter service not active' >&2
+if ! systemctl is-active --quiet s3-vervet 2>/dev/null; then
+  echo '[verify] s3-vervet service not active' >&2
   fail=1
 fi
 
-if ! systemctl is-active --quiet s3-playbook-forge 2>/dev/null; then
-  echo '[verify] s3-playbook-forge service not active' >&2
+if ! systemctl is-active --quiet s3-hotwash 2>/dev/null; then
+  echo '[verify] s3-hotwash service not active' >&2
   fail=1
 fi
 
@@ -35,7 +35,7 @@ check_http() {
   fi
 }
 
-check_http "bro-hunter"     "http://localhost/bro-hunter/"
-check_http "playbook-forge" "http://localhost/playbook-forge/"
+check_http "Vervet" "http://localhost/vervet/"
+check_http "Hotwash" "http://localhost/hotwash/"
 
 exit "${fail}"
