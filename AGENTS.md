@@ -38,7 +38,7 @@ Report actual command output, not expectations. If anything fails, quote the fai
 ## Working Rules
 - Adding or changing a prompt in the installer: stdin is closed under `curl | sudo bash` and the installer auto-enables non-interactive mode, so every prompt must have a flag and a default. A local TTY run without `--components`/`--manifest` opens an interactive picker; preserve both paths.
 - Changing deploy or recovery logic: re-running a failed install is the supported recovery path. Verify your change keeps reruns safe (state-file skip, `--force` redeploy, exit 4 on integration failure).
-- Touching anything that deploys: check `docs/gotchas.md` first (sparse VHDX, cloud-init networking, and more). Scripts must handle everything listed there; an unhandled documented gotcha is a bug. If you hit a new one, add it.
+- Touching anything that deploys: check `docs/gotchas.md` first (TheHive startup time, Cortex CSRF, MISP memory on small containers, and more). Scripts must handle everything listed there; an unhandled documented gotcha is a bug. If you hit a new one, add it.
 - Capturing test output: `tests/unit/run.sh` switches the bats formatter to `tap` when stdout is not a TTY. Do not "fix" missing pretty output; the pretty formatter breaks under log capture.
 - Validating installer behavior without a live host: unit tests use mocked Proxmox binaries; `--dry-run` is the only safe end-to-end check. There is no way to fully exercise deploy logic without a Proxmox host, so say so rather than pretending coverage exists.
 
