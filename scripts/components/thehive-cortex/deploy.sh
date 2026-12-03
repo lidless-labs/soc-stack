@@ -53,6 +53,32 @@ write_failed() {
 }
 trap 'write_failed "deploy.sh aborted on line $LINENO"' ERR
 
+write_deployed_state() {
+  local ip="$1"
+  shift
+  printf '%s\0%s\0%s\0%s' "$@" |
+    jq -Rs --arg ip "${ip}" \
+      'split("\u0000") as [$thp, $thk, $cxp, $cxk] | {
+        component: "thehive-cortex",
+        status: "deployed",
+        thehive: {
+          url: ("http://" + $ip + ":9000"),
+          api_url: ("http://" + $ip + ":9000/api"),
+          admin_user: "admin@thehive.local",
+          admin_password: $thp,
+          api_key: $thk
+        },
+        cortex: {
+          url: ("http://" + $ip + ":9001"),
+          admin_user: "admin",
+          admin_password: $cxp,
+          api_key: $cxk,
+          org: "S3-CORTEX"
+        },
+        services: ["cassandra","elasticsearch","thehive","cortex"]
+      }' > "${STATE_FILE}"
+}
+
 # --- Idempotency: already running and healthy? ---
 services_running="$(docker compose -f "${STACK_DIR}/docker-compose.yml" ps \
                      --filter "status=running" --services 2>/dev/null || true)"
@@ -72,29 +98,7 @@ if grep -qx "thehive" <<< "${services_running}" \
     write_failed "stack is running but stored credentials are incomplete under ${SECRETS_DIR}; run destroy.sh for thehive-cortex, then redeploy"
   fi
 
-  jq -n \
-    --arg ip "${IP}" \
-    --arg thp "${THEHIVE_PASS}" --arg thk "${THEHIVE_KEY}" \
-    --arg cxp "${CORTEX_PASS}"  --arg cxk "${CORTEX_KEY}" \
-    '{
-      component: "thehive-cortex",
-      status: "deployed",
-      thehive: {
-        url: ("http://" + $ip + ":9000"),
-        api_url: ("http://" + $ip + ":9000/api"),
-        admin_user: "admin@thehive.local",
-        admin_password: $thp,
-        api_key: $thk
-      },
-      cortex: {
-        url: ("http://" + $ip + ":9001"),
-        admin_user: "admin",
-        admin_password: $cxp,
-        api_key: $cxk,
-        org: "S3-CORTEX"
-      },
-      services: ["cassandra","elasticsearch","thehive","cortex"]
-    }' > "${STATE_FILE}"
+  write_deployed_state "${IP}" "${THEHIVE_PASS}" "${THEHIVE_KEY}" "${CORTEX_PASS}" "${CORTEX_KEY}"
   exit 0
 fi
 
@@ -260,58 +264,64 @@ while (( es_elapsed < 180 )); do
 done
 (( es_patch_ok )) || write_failed "cortex_6/admin ES doc did not appear within 180s"
 
-docker compose -f "${STACK_DIR}/docker-compose.yml" exec -T elasticsearch \
-  curl -sf -X POST \
-    "http://localhost:9200/cortex_6/_update/admin?routing=admin" \
-    -H "Content-Type: application/json" \
-    -d "{\"doc\":{\"password\":\"${CORTEX_PW_STORED}\",\"updatedBy\":\"wizard\",\"updatedAt\":$(date +%s)000}}" \
-  >/dev/null || write_failed "failed to patch Cortex admin password in Elasticsearch"
+printf '{"doc":{"password":"%s","updatedBy":"wizard","updatedAt":%s000}}' "${CORTEX_PW_STORED}" "$(date +%s)" |
+  docker compose -f "${STACK_DIR}/docker-compose.yml" exec -T elasticsearch \
+    curl -sf -X POST \
+      "http://localhost:9200/cortex_6/_update/admin?routing=admin" \
+      -H "Content-Type: application/json" --data @- \
+    >/dev/null || write_failed "failed to patch Cortex admin password in Elasticsearch"
 log "Cortex admin password patched"
 
 log "running Cortex first-run wizard"
 # Login, then fetch the root page to obtain the CORTEX-XSRF-TOKEN cookie.
 # Use X-CORTEX-XSRF-TOKEN header for subsequent mutating requests (per reference.conf).
 CJAR="$(mktemp)"
-curl -sf -c "${CJAR}" -H "Content-Type: application/json" \
-  -X POST "http://localhost:9001/api/login" \
-  -d "{\"user\":\"admin\",\"password\":\"${CORTEX_ADMIN_PASS}\"}" >/dev/null \
+printf '{"user":"admin","password":"%s"}' "${CORTEX_ADMIN_PASS}" |
+  curl -sf -c "${CJAR}" -H "Content-Type: application/json" \
+    -X POST "http://localhost:9001/api/login" --data @- >/dev/null \
   || write_failed "Cortex admin login failed after password patch"
 curl -sf -c "${CJAR}" -b "${CJAR}" "http://localhost:9001/" >/dev/null 2>&1
 CSRF="$(awk '/CORTEX-XSRF-TOKEN/ {print $7}' "${CJAR}" | head -1)"
 
 # Create S3-CORTEX organization
-curl -sf -b "${CJAR}" -c "${CJAR}" -H "X-CORTEX-XSRF-TOKEN: ${CSRF}" \
-  -H "Content-Type: application/json" \
-  -X POST "http://localhost:9001/api/organization" \
-  -d '{"name":"S3-CORTEX","description":"S3 SOC Stack Cortex org","status":"Active"}' >/dev/null \
+printf 'X-CORTEX-XSRF-TOKEN: %s\n' "${CSRF}" |
+  curl -sf -b "${CJAR}" -c "${CJAR}" --header @- \
+    -H "Content-Type: application/json" \
+    -X POST "http://localhost:9001/api/organization" \
+    -d '{"name":"S3-CORTEX","description":"S3 SOC Stack Cortex org","status":"Active"}' >/dev/null \
   || write_failed "failed to create S3-CORTEX organisation in Cortex"
 
 # Create "thehive" user in S3-CORTEX (for the TheHive-to-Cortex link)
-curl -sf -b "${CJAR}" -c "${CJAR}" -H "X-CORTEX-XSRF-TOKEN: ${CSRF}" \
-  -H "Content-Type: application/json" \
-  -X POST "http://localhost:9001/api/user" \
-  -d '{"login":"thehive","name":"thehive","organization":"S3-CORTEX","roles":["read","analyze"]}' >/dev/null \
+printf 'X-CORTEX-XSRF-TOKEN: %s\n' "${CSRF}" |
+  curl -sf -b "${CJAR}" -c "${CJAR}" --header @- \
+    -H "Content-Type: application/json" \
+    -X POST "http://localhost:9001/api/user" \
+    -d '{"login":"thehive","name":"thehive","organization":"S3-CORTEX","roles":["read","analyze"]}' >/dev/null \
   || write_failed "failed to create thehive user in Cortex"
 
-CORTEX_API_KEY="$(curl -sf -b "${CJAR}" \
-  -H "X-CORTEX-XSRF-TOKEN: ${CSRF}" \
-  -H "Content-Type: application/json" \
-  -X POST "http://localhost:9001/api/user/thehive/key/renew" \
-  -d '{}' | tr -d '"')"
+CORTEX_API_KEY="$(
+  printf 'X-CORTEX-XSRF-TOKEN: %s\n' "${CSRF}" |
+    curl -sf -b "${CJAR}" --header @- -H "Content-Type: application/json" \
+      -X POST "http://localhost:9001/api/user/thehive/key/renew" -d '{}' |
+    tr -d '"'
+)"
 [ -n "${CORTEX_API_KEY}" ] || write_failed "failed to mint Cortex API key for thehive user"
 
 # --- TheHive admin password rotation + API key ---
 log "rotating TheHive admin password + minting API key"
 THEHIVE_DEFAULT_PASS="secret"
+THEHIVE_ADMIN_LOGIN="admin@thehive.local"
+THEHIVE_ADMIN_USER_URL="http://localhost:9000/api/v1/user/$(jq -rn --arg login "${THEHIVE_ADMIN_LOGIN}" '$login | @uri')"
 # Persisted before rotation so a crash mid-rotation is recoverable on re-run.
 THEHIVE_ADMIN_PASS="$(get_or_create_secret thehive-admin)"
 
 thehive_login() {
   local pass="$1"
   local jar="$2"
-  curl -sf -c "${jar}" -H "Content-Type: application/json" \
-    -X POST "http://localhost:9000/api/v1/session" \
-    -d "{\"login\":\"admin@thehive.local\",\"password\":\"${pass}\"}" >/dev/null 2>&1
+  printf '%s' "${pass}" |
+    jq -Rs --arg login "${THEHIVE_ADMIN_LOGIN}" '{login: $login, password: .}' |
+    curl -sf -c "${jar}" -H "Content-Type: application/json" \
+      -X POST "http://localhost:9000/api/v1/session" --data @- >/dev/null 2>&1
 }
 
 TCJAR="$(mktemp)"
@@ -319,9 +329,10 @@ if thehive_login "${THEHIVE_ADMIN_PASS}" "${TCJAR}"; then
   log "TheHive admin password already rotated (previous run)"
 elif thehive_login "${THEHIVE_DEFAULT_PASS}" "${TCJAR}"; then
   # Change password (uses /password/change endpoint, NOT /user)
-  curl -sf -b "${TCJAR}" -H "Content-Type: application/json" \
-    -X POST "http://localhost:9000/api/v1/user/admin%40thehive.local/password/change" \
-    -d "{\"currentPassword\":\"${THEHIVE_DEFAULT_PASS}\",\"password\":\"${THEHIVE_ADMIN_PASS}\"}" >/dev/null \
+  printf '%s\0%s' "${THEHIVE_DEFAULT_PASS}" "${THEHIVE_ADMIN_PASS}" |
+    jq -Rs 'split("\u0000") | {currentPassword: .[0], password: .[1]}' |
+    curl -sf -b "${TCJAR}" -H "Content-Type: application/json" \
+      -X POST "${THEHIVE_ADMIN_USER_URL}/password/change" --data @- >/dev/null \
     || write_failed "TheHive admin password rotation request failed"
 
   # Verify: the new password must log in. The component is not deployed
@@ -339,7 +350,7 @@ fi
 
 # Mint API key
 THEHIVE_API_KEY="$(curl -sf -b "${TCJAR}" -H "Content-Type: application/json" \
-  -X POST "http://localhost:9000/api/v1/user/admin%40thehive.local/key/renew" | tr -d '"\n')"
+  -X POST "${THEHIVE_ADMIN_USER_URL}/key/renew" | tr -d '"\n')"
 [[ -n "${THEHIVE_API_KEY}" ]] || write_failed "failed to mint TheHive API key"
 
 # Persist secrets
@@ -351,29 +362,7 @@ chmod 600 "${SECRETS_DIR}"/{thehive,cortex}-*.txt
 
 IP="$(hostname -I | awk '{print $1}')"
 
-jq -n \
-  --arg ip "${IP}" \
-  --arg thp "${THEHIVE_ADMIN_PASS}" --arg thk "${THEHIVE_API_KEY}" \
-  --arg cxp "${CORTEX_ADMIN_PASS}"  --arg cxk "${CORTEX_API_KEY}" \
-  '{
-    component: "thehive-cortex",
-    status: "deployed",
-    thehive: {
-      url: ("http://" + $ip + ":9000"),
-      api_url: ("http://" + $ip + ":9000/api"),
-      admin_user: "admin@thehive.local",
-      admin_password: $thp,
-      api_key: $thk
-    },
-    cortex: {
-      url: ("http://" + $ip + ":9001"),
-      admin_user: "admin",
-      admin_password: $cxp,
-      api_key: $cxk,
-      org: "S3-CORTEX"
-    },
-    services: ["cassandra","elasticsearch","thehive","cortex"]
-  }' > "${STATE_FILE}"
+write_deployed_state "${IP}" "${THEHIVE_ADMIN_PASS}" "${THEHIVE_API_KEY}" "${CORTEX_ADMIN_PASS}" "${CORTEX_API_KEY}"
 
 log "deploy complete: TheHive at http://${IP}:9000  Cortex at http://${IP}:9001"
 trap - ERR
