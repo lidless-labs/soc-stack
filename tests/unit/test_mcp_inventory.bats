@@ -479,6 +479,37 @@ EOF_RAPID7
 
   run env PROVIDER_SUFFIX=expanded SOPHOS_CLIENT_SECRET=ambient bash "${MCP_FIXTURE}/scripts/integrate.sh"
   assert_success
-  [[ "$(cat "${MCP_FIXTURE}/env/rapid7.env")" == $'RAPID7_URL=https://192.0.2.1\nRAPID7_API_KEY=fixture-${PROVIDER_SUFFIX}=key' ]]
-  [[ "$(cat "${MCP_FIXTURE}/env/sophos.env")" == $'SOPHOS_CLIENT_ID=fixture-id\nSOPHOS_CLIENT_SECRET=' ]]
+  cat > "${MCP_FIXTURE}/expected-rapid7.env" <<'EOF_EXPECTED'
+RAPID7_URL="https://192.0.2.1"
+RAPID7_API_KEY="fixture-\${PROVIDER_SUFFIX}=key"
+EOF_EXPECTED
+  cmp "${MCP_FIXTURE}/expected-rapid7.env" "${MCP_FIXTURE}/env/rapid7.env"
+  [[ "$(cat "${MCP_FIXTURE}/env/sophos.env")" == $'SOPHOS_CLIENT_ID="fixture-id"\nSOPHOS_CLIENT_SECRET=""' ]]
+}
+
+@test "provider env wiring preserves literal special characters with LF and CRLF" {
+  make_mcp_fixture
+  mkdir -p "${MCP_FIXTURE}/env"
+  printf '%s\n' '{"status":"deployed","lxc":{"vmid":9999},"mcp_endpoints":[{"name":"rapid7"}]}' \
+    > "${SOC_STATE_DIR}/state/mcp.json"
+
+  cat > "${MCP_FIXTURE}/credentials/rapid7.env" <<'EOF_RAPID7'
+RAPID7_URL=https://192.0.2.1
+RAPID7_API_KEY=' fixture\path=$literal "quoted" $( ) ` ` '
+EOF_RAPID7
+  run bash "${MCP_FIXTURE}/scripts/integrate.sh"
+  assert_success
+  cp "${MCP_FIXTURE}/env/rapid7.env" "${MCP_FIXTURE}/lf.env"
+
+  sed 's/$/\r/' "${MCP_FIXTURE}/credentials/rapid7.env" > "${MCP_FIXTURE}/crlf.env"
+  mv "${MCP_FIXTURE}/crlf.env" "${MCP_FIXTURE}/credentials/rapid7.env"
+  run bash "${MCP_FIXTURE}/scripts/integrate.sh"
+  assert_success
+  cmp "${MCP_FIXTURE}/lf.env" "${MCP_FIXTURE}/env/rapid7.env"
+
+  cat > "${MCP_FIXTURE}/expected.env" <<'EOF_EXPECTED'
+RAPID7_URL="https://192.0.2.1"
+RAPID7_API_KEY=" fixture\\path=\$literal \"quoted\" \$( ) \` \` "
+EOF_EXPECTED
+  cmp "${MCP_FIXTURE}/expected.env" "${MCP_FIXTURE}/env/rapid7.env"
 }

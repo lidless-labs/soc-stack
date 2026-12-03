@@ -143,7 +143,9 @@ wire_provider_env() {
 
   local line key value
   local -A values=()
+  local -a assignments=()
   while IFS= read -r line || [[ -n "${line}" ]]; do
+    line="${line%$'\r'}"
     [[ "${line}" =~ ^([A-Z_][A-Z0-9_]*)=(.*)$ ]] || continue
     key="${BASH_REMATCH[1]}"
     [[ "${key}" == "${first_key}" || "${key}" == "${second_key}" ]] || continue
@@ -154,7 +156,17 @@ wire_provider_env() {
     values["${key}"]="${value}"
   done < "${file}"
 
-  write_env "${server}" "${first_key}=${values[${first_key}]-}" "${second_key}=${values[${second_key}]-}"
+  # EnvironmentFile double quotes preserve whitespace. Escape its special
+  # characters so systemd reads the same value that was parsed from the provider file.
+  for key in "${first_key}" "${second_key}"; do
+    value="${values[${key}]-}"
+    value="${value//\\/\\\\}"
+    value="${value//\"/\\\"}"
+    value="${value//\$/\\\$}"
+    value="${value//\`/\\\`}"
+    assignments+=("${key}=\"${value}\"")
+  done
+  write_env "${server}" "${assignments[@]}"
   log "wired ${server}-mcp from ${file}"
 }
 
