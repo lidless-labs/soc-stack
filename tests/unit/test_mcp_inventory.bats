@@ -513,3 +513,21 @@ RAPID7_API_KEY=" fixture\\path=\$literal \"quoted\" \$( ) \` \` "
 EOF_EXPECTED
   cmp "${MCP_FIXTURE}/expected.env" "${MCP_FIXTURE}/env/rapid7.env"
 }
+
+@test "provider env files never execute command substitution or backticks" {
+  make_mcp_fixture
+  mkdir -p "${MCP_FIXTURE}/env"
+  printf '%s\n' '{"status":"deployed","lxc":{"vmid":9999},"mcp_endpoints":[{"name":"rapid7"}]}' \
+    > "${SOC_STATE_DIR}/state/mcp.json"
+  local marker="${MCP_FIXTURE}/executed"
+  {
+    printf 'RAPID7_URL=https://192.0.2.1\n'
+    printf 'RAPID7_API_KEY=$(touch %s)`touch %s`\n' "${marker}" "${marker}"
+    printf '$(touch %s)\n' "${marker}"
+    printf 'UNUSED_KEY=`touch %s`\n' "${marker}"
+  } > "${MCP_FIXTURE}/credentials/rapid7.env"
+
+  run bash "${MCP_FIXTURE}/scripts/integrate.sh"
+  [[ ! -e "${marker}" ]]
+  ! grep -q '^UNUSED_KEY=' "${MCP_FIXTURE}/env/rapid7.env"
+}
