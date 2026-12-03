@@ -79,7 +79,7 @@ Flags:
   --gateway ADDRESS     IPv4 gateway, required for static mode
   --vlan TAG            Optional VLAN tag (1-4094)
   --vmid-start N        First VMID to allocate (default: next free)
-  --manifest PATH       JSON manifest (alternative to flags)
+  --manifest PATH       JSON manifest; explicit flags override its fields
   --state-dir PATH      State directory (default: /var/lib/soc-stack)
   --json-out PATH       Result JSON (default: /root/soc-stack.json)
   --mcp-config-out PATH MCP client config (default: /root/mcp-clients.json)
