@@ -1,0 +1,70 @@
+#!/bin/bash
+# Root-owned sudo entry point installed by setup-ci-runner.sh.
+set -euo pipefail
+umask 0077
+
+CI_ROOT=/var/lib/soc-stack-ci
+
+action="${1:-}"
+target="${2:-}"
+run_key="${3:-}"
+case "${target}" in
+  all|wazuh|thehive-cortex|misp|zeek-suricata|dashboards|mcp) ;;
+  *) echo "invalid integration target" >&2; exit 64 ;;
+esac
+if [[ ! "${run_key}" =~ ^(gh-[0-9]{1,20}-[0-9]{1,10}|local-[0-9a-f]{32})$ ]]; then
+  echo "invalid integration run key" >&2
+  exit 64
+fi
+marker="soc-stack-ci-${run_key}-${target}"
+work_dir="${CI_ROOT}/${marker}"
+
+# Serialize deploy, teardown and reaping on this host.
+exec 9>"${CI_ROOT}/cleanup.lock"
+flock 9
+
+case "${action}" in
+  teardown)
+    [[ $# -eq 3 ]] || exit 64
+    [[ -d "${work_dir}" ]] || exit 0
+    bash "${CI_ROOT}/destroy-test-env.sh" "${work_dir}" "${marker}"
+    rm -rf -- "${work_dir}"
+    exit 0
+    ;;
+  boot)
+    [[ $# -eq 4 && "$4" =~ ^[0-9a-f]{40}$ ]] || exit 64
+    ;;
+  *) echo "expected boot or teardown" >&2; exit 64 ;;
+esac
+
+# Archive only the commit approved by the operator. The runner supplies no
+# executable files or paths. Archive by SHA so checkout changes cannot race it.
+IFS= read -r approved_checkout < "${CI_ROOT}/approved-checkout"
+approved_revision="$(git -C "${approved_checkout}" rev-parse HEAD)"
+if [[ "$4" != "${approved_revision}" ]]; then
+  echo "CI revision must match HEAD in the host's approved checkout" >&2
+  exit 1
+fi
+
+mkdir -- "${work_dir}"
+mkdir -- "${work_dir}/checkout"
+git -C "${approved_checkout}" archive "${approved_revision}" | tar -x -C "${work_dir}/checkout"
+cd "${work_dir}/checkout"
+
+# The run directory is private. Keep the installer's usual file creation modes.
+umask 0022
+result="${work_dir}/result.json"
+bash scripts/install.sh --components "${target}" --preset minimal \
+  --bridge vmbr0 --storage local-lvm --ip-mode dhcp --non-interactive \
+  --vmid-start 9000 --ci-tag "${marker}" --state-dir "${work_dir}" \
+  --json-out "${result}" --mcp-config-out "${work_dir}/mcp-clients.json" \
+  --navigator-out "${work_dir}/navigator.json" --log-file "${work_dir}/install.log"
+
+if [[ "${target}" == all ]]; then
+  for component in wazuh thehive-cortex misp zeek-suricata dashboards mcp; do
+    bash "tests/integration/assert-${component}.sh" "${result}"
+  done
+  bash tests/integration/assert-all-integrations.sh "${result}"
+else
+  bash "tests/integration/assert-${target}.sh" "${result}"
+fi

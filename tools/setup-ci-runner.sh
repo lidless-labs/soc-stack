@@ -9,7 +9,7 @@
 #      with Ubuntu 22.04, 4 GB RAM, 30 GB disk, 2 cores
 #   2. Generates an ed25519 SSH key inside the LXC
 #   3. Creates a `gh-runner` user on the Proxmox host with the LXC's public key
-#      authorized, and a sudoers entry scoped to pct, qm, pvesm, pveam only
+#      authorized, and a sudoers entry scoped to the root-owned CI wrapper
 #   4. Installs the github-actions-runner inside the LXC
 #   5. Drops a test reaper cron on the Proxmox host
 #
@@ -94,16 +94,19 @@ echo "${RUNNER_PUBKEY}" > /home/gh-runner/.ssh/authorized_keys
 chmod 600 /home/gh-runner/.ssh/authorized_keys
 chown gh-runner:gh-runner /home/gh-runner/.ssh/authorized_keys
 
-# Sudoers entry
+# Install the privileged entry points from the root-maintained host checkout.
+CI_ROOT=/var/lib/soc-stack-ci
+APPROVED_CHECKOUT=/root/soc-stack
+install -d -m 0700 "${CI_ROOT}"
+install -m 0755 "${APPROVED_CHECKOUT}/tools/soc-stack-ci-host.sh" /usr/local/sbin/soc-stack-ci-host
+install -m 0600 "${APPROVED_CHECKOUT}/tests/integration/destroy-test-env.sh" "${CI_ROOT}/destroy-test-env.sh"
+printf '%s\n' "${APPROVED_CHECKOUT}" > "${CI_ROOT}/approved-checkout"
+
 SUDOFILE="/etc/sudoers.d/gh-runner-soc-stack"
 cat > "${SUDOFILE}" <<'EOF'
-# CI runner sudoer for soc-stack.
-# Allows the four Proxmox binaries directly, plus bash for running the install
-# scripts (which internally call pct/qm/pvesm/pveam). The bash entry makes
-# gh-runner effectively root-equivalent inside the soc-stack work directory;
-# this is acceptable for a dedicated CI runner LXC but should not be replicated
-# for general-purpose accounts.
-gh-runner ALL=(root) NOPASSWD: /usr/sbin/pct, /usr/sbin/qm, /usr/sbin/pvesm, /usr/sbin/pveam, /usr/bin/bash, /bin/bash
+# CI runner can invoke only the installed wrapper with its validated arguments.
+Defaults!/usr/local/sbin/soc-stack-ci-host env_reset, secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+gh-runner ALL=(root) NOPASSWD:NOSETENV: /usr/local/sbin/soc-stack-ci-host
 Defaults:gh-runner !requiretty
 EOF
 chmod 0440 "${SUDOFILE}"
@@ -171,10 +174,10 @@ fi
 
 # ---- 5. test reaper cron on the Proxmox host ----
 log "installing soc-stack-test-reaper.sh cron"
-install -m 0755 /root/soc-stack/tools/soc-stack-test-reaper.sh /usr/local/bin/soc-stack-test-reaper.sh
+install -m 0755 "${APPROVED_CHECKOUT}/tools/soc-stack-test-reaper.sh" /usr/local/bin/soc-stack-test-reaper.sh
 cat > /etc/cron.d/soc-stack-test-reaper <<'EOF'
-# soc-stack: destroy any test LXCs in VMID range 9000-9099 older than 90 minutes
-*/15 * * * * root /usr/local/bin/soc-stack-test-reaper.sh >/dev/null 2>&1
+# soc-stack: destroy CI-tagged LXCs with configurations older than 90 minutes
+*/15 * * * * root /usr/local/bin/soc-stack-test-reaper.sh >/dev/null
 EOF
 chmod 0644 /etc/cron.d/soc-stack-test-reaper
 

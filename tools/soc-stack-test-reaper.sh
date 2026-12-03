@@ -1,29 +1,41 @@
 #!/usr/bin/env bash
-# tools/soc-stack-test-reaper.sh
-# Runs every 15 min on the Proxmox host via /etc/cron.d/soc-stack-test-reaper.
-# Destroys any LXC in VMID 9000-9099 older than 90 minutes.
-# Test-only - production LXCs (100-9000, 9100+) are untouched.
-
+# Runs every 15 minutes. Reap only CI-tagged LXCs with stale configurations.
 set -euo pipefail
 
+CI_ROOT=/var/lib/soc-stack-ci
 LOG=/var/log/soc-stack-test-reaper.log
 MAX_AGE_MIN=90
 
-log() { printf '[%s] %s\n' "$(date -u +%FT%TZ)" "$*" >> "${LOG}"; }
+# shellcheck source=tests/integration/destroy-test-env.sh
+source "${CI_ROOT}/destroy-test-env.sh"
+exec 9>"${CI_ROOT}/cleanup.lock"
+if flock -n -E 75 9; then
+  :
+else
+  lock_status=$?
+  # An active CI run holds the lock. The next cron tick can retry.
+  [[ "${lock_status}" -ne 75 ]] || exit 0
+  exit "${lock_status}"
+fi
 
-now=$(date +%s)
-threshold=$(( now - MAX_AGE_MIN * 60 ))
-
-pct list 2>/dev/null | awk 'NR>1' | while read -r vmid _ _; do
-  if (( vmid >= 9000 && vmid <= 9099 )); then
-    conf="/etc/pve/lxc/${vmid}.conf"
-    if [[ -f "${conf}" ]]; then
-      mtime=$(stat -c %Y "${conf}")
-      if (( mtime < threshold )); then
-        log "reaping LXC ${vmid} (mtime=${mtime}, threshold=${threshold})"
-        pct stop "${vmid}" 2>/dev/null || true
-        pct destroy "${vmid}" 2>/dev/null || true
-      fi
-    fi
+now="$(date +%s)"
+threshold=$((now - MAX_AGE_MIN * 60))
+listing="$(pct list | awk 'NR>1 {print $1}')"
+failed=0
+while IFS= read -r vmid; do
+  [[ "${vmid}" =~ ^[1-9][0-9]{2,8}$ ]] || continue
+  if ! config="$(pct config "${vmid}")"; then
+    failed=1
+    continue
   fi
-done
+  tags="$(ci_tags "${config}")"
+  marker="$(grep -m1 -Ex 'soc-stack-ci-(gh-[0-9]{1,20}-[0-9]{1,10}|local-[0-9a-f]{32})-(all|wazuh|thehive-cortex|misp|zeek-suricata|dashboards|mcp)' <<< "${tags}")" || continue
+  if ! mtime="$(stat -c %Y "/etc/pve/lxc/${vmid}.conf")"; then
+    failed=1
+    continue
+  fi
+  if (( mtime < threshold )); then
+    ci_destroy_owned "${vmid}" "${marker}" >> "${LOG}" || failed=1
+  fi
+done <<< "${listing}"
+exit "${failed}"

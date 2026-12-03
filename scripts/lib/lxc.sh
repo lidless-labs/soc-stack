@@ -23,6 +23,13 @@ lxc_create() {
   local hostname="$1"; shift
   local template="$1"; shift
 
+  if [[ -n "${SOC_CI_TAG:-}" ]]; then
+    # CI must create the guest itself. A VMID collision must never be adopted.
+    pct create "${vmid}" "${template}" --hostname "${hostname}" "$@" --tags "${SOC_CI_TAG}" || return 1
+    printf '%s\n' "${vmid}" >> "${SOC_CI_VMIDS}"
+    return
+  fi
+
   if lxc_exists "${vmid}"; then
     msg_info "LXC ${vmid} already exists, skipping create"
     return 0

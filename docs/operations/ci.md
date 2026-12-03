@@ -36,9 +36,13 @@ sudo -E bash tools/setup-ci-runner.sh
 Effect:
 - Creates LXC `gh-runner-soc-stack` (VMID 119 by default; override with `RUNNER_VMID=N`)
 - Generates an SSH key inside the LXC and authorizes it for a new `gh-runner` user on the Proxmox host
-- Sudoers entry scoping `gh-runner` to `pct`, `qm`, `pvesm`, `pveam` only
+- Grants `gh-runner` sudo access to the installed, root-owned CI wrapper
 - Installs github-actions-runner inside the LXC and registers it with labels `[self-hosted, soc-stack, proxmox]`
-- Drops `/etc/cron.d/soc-stack-test-reaper` that destroys test LXCs (VMID 9000-9099) older than 90 minutes
+- Installs a reaper for CI-tagged LXCs whose configurations are older than 90 minutes
+
+Update existing runners by rerunning the bootstrap from the root-maintained host checkout before dispatching the updated workflow. The workflow's checked-out commit must match HEAD in that host checkout. The wrapper takes an archive of the approved commit for each run, and teardown removes it after cleanup succeeds.
+
+Boot and teardown use the GitHub run ID, attempt, and target to find the same run on the host. If running the helpers locally, invoke both as the same user on the same machine from the same checkout. Run one local pair per checkout and target at a time.
 
 ## Verify the runner is online
 
@@ -70,8 +74,10 @@ For a 32 GB host, this fits as long as no more than one test run is active. The 
 
 ## Manual reap
 
-If the cron misses something or you want to force-clean:
+Run the installed reaper as root to apply the same age and ownership checks as cron.
 
 ```bash
-ssh root@<proxmox-host> "pct list | awk 'NR>1 && \$1 >= 9000 && \$1 <= 9099 {print \$1}' | xargs -r -I{} bash -c 'pct stop {} 2>/dev/null; pct destroy {} 2>/dev/null'"
+/usr/local/bin/soc-stack-test-reaper.sh
 ```
+
+For a failed teardown, retry the teardown helper with the original run ID, attempt, and target. Its VMID ledger stays on the host until cleanup succeeds.

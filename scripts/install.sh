@@ -32,6 +32,7 @@ OPT_IP_RANGE=""
 OPT_VLAN=""
 # shellcheck disable=SC2034
 OPT_VMID_START="0"
+OPT_CI_TAG=""
 # shellcheck disable=SC2034
 OPT_MANIFEST=""
 # shellcheck disable=SC2034
@@ -100,7 +101,7 @@ parse_args() {
   local flag
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --components|--preset|--bridge|--storage|--ip-mode|--ip-range|--vlan|--vmid-start|--manifest|--state-dir|--json-out|--mcp-config-out|--navigator-out|--log-file|--mcp-bind-host|--health-report-out)
+      --components|--preset|--bridge|--storage|--ip-mode|--ip-range|--vlan|--vmid-start|--manifest|--state-dir|--json-out|--mcp-config-out|--navigator-out|--log-file|--mcp-bind-host|--health-report-out|--ci-tag)
         flag="$1"
         if [[ $# -lt 2 || "$2" == --* ]]; then
           printf 'missing value for %s\n' "${flag}" >&2
@@ -116,6 +117,7 @@ parse_args() {
           --ip-range)       OPT_IP_RANGE="$2" ;;
           --vlan)           OPT_VLAN="$2" ;;
           --vmid-start)     OPT_VMID_START="$2" ;;
+          --ci-tag)         OPT_CI_TAG="$2" ;;
           --manifest)       OPT_MANIFEST="$2" ;;
           --state-dir)      OPT_STATE_DIR="$2" ;;
           --json-out)       OPT_JSON_OUT="$2" ;;
@@ -150,6 +152,10 @@ validation_error() {
 }
 
 validate_options() {
+  if [[ -n "${OPT_CI_TAG}" && ! "${OPT_CI_TAG}" =~ ^soc-stack-ci-[a-z0-9-]+$ ]]; then
+    validation_error "invalid CI ownership tag"
+    return 1
+  fi
   case "${OPT_PRESET}" in
     minimal|standard|production) ;;
     *) validation_error "invalid preset: ${OPT_PRESET}"; return 1 ;;
@@ -636,7 +642,8 @@ deploy_one() {
   rootpw="$(gen_password 24)"
   store_secret "${component}-lxc-root" "${rootpw}"
 
-  lxc_create "${vmid}" "s3-${component}" "${template}" "${pct_args[@]}" --password "${rootpw}"
+  SOC_CI_TAG="${OPT_CI_TAG}" SOC_CI_VMIDS="${SOC_STATE_DIR}/vmids" \
+    lxc_create "${vmid}" "s3-${component}" "${template}" "${pct_args[@]}" --password "${rootpw}" || return 1
   lxc_start "${vmid}"
   msg_info "waiting for LXC ${vmid} network"
   lxc_wait_network "${vmid}"
