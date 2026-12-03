@@ -7,7 +7,10 @@ setup() {
   export GIT_ALLOW_PROTOCOL=file
 
   remote="$BATS_TEST_TMPDIR/remote"
-  cache="$BATS_TEST_TMPDIR/cache"
+  state="$BATS_TEST_TMPDIR/state"
+  mkdir -m 0755 "$state"
+  cache="$state/cache"
+  unset BOOTSTRAP_TEST_LEGACY_CACHE
   wrapper="$BATS_TEST_TMPDIR/install.sh"
   export SOC_STACK_REPO_URL="file://$remote"
   unset SOC_STACK_REPO_REF SOC_STACK_REPO_COMMIT
@@ -35,6 +38,12 @@ STUB
   cat > "$BATS_TEST_TMPDIR/bin/git" <<'MOCK'
 #!/usr/bin/env bash
 printf '%s\n' "$1" >> "$BOOTSTRAP_TEST_GIT_LOG"
+if [[ -n "${BOOTSTRAP_TEST_LEGACY_CACHE:-}" &&
+      ( "$PWD" == "$BOOTSTRAP_TEST_LEGACY_CACHE" ||
+        ( "${1:-}" == -C && "${2:-}" == "$BOOTSTRAP_TEST_LEGACY_CACHE" ) ) ]]; then
+  printf 'fixture refused access to the legacy repository\n' >&2
+  exit 97
+fi
 GIT_ALLOW_PROTOCOL=file exec "$BOOTSTRAP_TEST_GIT" "$@"
 MOCK
   chmod +x "$BATS_TEST_TMPDIR/bin/git"
@@ -63,7 +72,7 @@ MOCK
   [[ "$output" == *"reviewed installer ran: --dry-run"* ]]
 }
 
-@test "bootstrap switches an existing cache from main to an annotated tag" {
+@test "successive bootstrap runs select main and an annotated tag" {
   run bash -s -- --dry-run < "$wrapper"
   [ "$status" -eq 0 ]
   [[ "$output" == *"main installer ran: --dry-run"* ]]
@@ -74,7 +83,7 @@ MOCK
   [[ "$output" == *"reviewed installer ran: --dry-run"* ]]
 }
 
-@test "bootstrap switches a detached cache from a tag to a full commit SHA" {
+@test "successive bootstrap runs select an annotated tag and a full commit SHA" {
   export SOC_STACK_REPO_REF=v1.0.0
   run bash -s -- --dry-run < "$wrapper"
   [ "$status" -eq 0 ]
@@ -111,13 +120,13 @@ MOCK
   [ ! -e "$BOOTSTRAP_TEST_GIT_LOG" ]
 }
 
-@test "bootstrap rebuilds an incomplete cache and leaves its siblings intact" {
+@test "bootstrap leaves an incomplete legacy cache and its siblings intact" {
   mkdir -p "$cache"
   touch "$cache/partial" "$BATS_TEST_TMPDIR/keep"
   run bash -s -- --dry-run < "$wrapper"
   [ "$status" -eq 0 ]
   [[ "$output" == *"main installer ran: --dry-run"* ]]
-  [ ! -e "$cache/partial" ]
+  [ -f "$cache/partial" ]
   [ -f "$BATS_TEST_TMPDIR/keep" ]
 }
 
@@ -129,4 +138,32 @@ MOCK
   [ -L "$cache" ]
   [ -d "$remote/.git" ]
   [[ "$output" != *"installer ran:"* ]]
+}
+
+@test "bootstrap uses a fresh checkout when a legacy repository is present" {
+  "$BOOTSTRAP_TEST_GIT" clone --quiet -- "$SOC_STACK_REPO_URL" "$cache"
+  legacy_config="$cache/.git/config"
+  "$BOOTSTRAP_TEST_GIT" config --file "$legacy_config" core.worktree "$cache"
+  "$BOOTSTRAP_TEST_GIT" config --file "$legacy_config" core.hooksPath "$cache/hooks"
+  "$BOOTSTRAP_TEST_GIT" config --file "$legacy_config" core.fsmonitor false
+  mkdir "$cache/hooks"
+  touch "$cache/untracked"
+  chmod +x "$cache/untracked"
+  export BOOTSTRAP_TEST_LEGACY_CACHE="$cache"
+  export SOC_STACK_REPO_REF=v1.0.0 SOC_STACK_REPO_COMMIT="$reviewed_commit"
+
+  run bash -s -- --dry-run < "$wrapper"
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"reviewed installer ran: --dry-run"* ]]
+  [ -x "$cache/untracked" ]
+}
+
+@test "bootstrap removes its private checkout when the installer returns" {
+  run bash -s -- --dry-run < "$wrapper"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"main installer ran: --dry-run"* ]]
+  [ ! -e "$cache" ]
+  [ -d "$state/bootstrap" ]
+  [ -z "$(find "$state/bootstrap" -mindepth 1 -maxdepth 1 -print -quit)" ]
 }

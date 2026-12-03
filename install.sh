@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Repo-root entry point. A local checkout runs its own installer.
-# Standalone bootstrap mode fetches a revision into the host cache.
+# Standalone bootstrap mode fetches a revision into a private checkout.
 
 set -euo pipefail
 
@@ -28,28 +28,61 @@ if [[ -v SOC_STACK_REPO_COMMIT && ! "${REPO_COMMIT}" =~ ^[0-9a-fA-F]{40}$ ]]; th
   exit 1
 fi
 
-CACHE_PARENT="${LOCAL_CACHE%/*}"
-if [[ -L "${CACHE_PARENT}" || -L "${LOCAL_CACHE}" || -L "${LOCAL_CACHE}/.git" ]]; then
-  echo "[install.sh] Refusing to use a repository cache through a symbolic link." >&2
+STATE_DIR="${LOCAL_CACHE%/*}"
+BOOTSTRAP_PARENT="${STATE_DIR}/bootstrap"
+if [[ -L "${STATE_DIR}" || -L "${LOCAL_CACHE}" || -L "${BOOTSTRAP_PARENT}" ]]; then
+  echo "[install.sh] Refusing to use a bootstrap path through a symbolic link." >&2
   exit 1
 fi
 
-echo "[install.sh] bootstrapping soc-stack (ref ${REPO_REF})"
-mkdir -p -- "${CACHE_PARENT}"
-if [[ ! -d "${LOCAL_CACHE}/.git" ]]; then
-  rm -rf -- "${LOCAL_CACHE}"
-  git init --quiet -- "${LOCAL_CACHE}"
+(umask 0022; mkdir -p -- "${STATE_DIR}")
+read -r STATE_OWNER STATE_MODE < <(stat -c '%u %a' -- "${STATE_DIR}")
+if [[ "${STATE_OWNER}" != "${EUID}" ]] || (( (8#${STATE_MODE} & 0022) != 0 )); then
+  echo "[install.sh] Bootstrap requires an installer-owned state directory without group or other write access." >&2
+  exit 1
 fi
 
-git -C "${LOCAL_CACHE}" fetch --quiet --depth 1 --no-tags -- "${REPO_URL}" "${REPO_REF}"
-git -C "${LOCAL_CACHE}" checkout --quiet --force --detach FETCH_HEAD
+(umask 0077; mkdir -p -- "${BOOTSTRAP_PARENT}")
+if [[ "$(stat -c '%u:%a' -- "${BOOTSTRAP_PARENT}")" != "${EUID}:700" ]]; then
+  echo "[install.sh] Bootstrap requires an installer-owned private directory (mode 0700)." >&2
+  exit 1
+fi
+
+CHECKOUT="$(mktemp -d -- "${BOOTSTRAP_PARENT}/checkout.XXXXXXXX")"
+trap 'rm -rf -- "${CHECKOUT}"' EXIT
+
+bootstrap_git() (
+  unset GIT_CONFIG GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_DIR GIT_COMMON_DIR \
+    GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+  GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+    git -c core.hooksPath=/dev/null -c core.fsmonitor=false -C "${CHECKOUT}" "$@"
+)
+
+echo "[install.sh] bootstrapping soc-stack (ref ${REPO_REF})"
+bootstrap_git init --quiet --template=
+bootstrap_git fetch --quiet --depth 1 --no-tags -- "${REPO_URL}" "${REPO_REF}"
+bootstrap_git checkout --quiet --detach FETCH_HEAD
 
 if [[ -n "${REPO_COMMIT}" ]]; then
-  HEAD_COMMIT="$(git -C "${LOCAL_CACHE}" rev-parse --verify HEAD)"
+  HEAD_COMMIT="$(bootstrap_git rev-parse --verify HEAD)"
   if [[ "${HEAD_COMMIT}" != "${REPO_COMMIT,,}" ]]; then
     echo "[install.sh] Checked-out HEAD does not match SOC_STACK_REPO_COMMIT." >&2
     exit 1
   fi
 fi
 
-exec bash "${LOCAL_CACHE}/scripts/install.sh" "$@"
+STATUS="$(bootstrap_git status --porcelain --ignored --untracked-files=all)"
+if [[ -n "${STATUS}" ]]; then
+  echo "[install.sh] Refusing to run from a bootstrap checkout with local changes." >&2
+  exit 1
+fi
+
+CHECKOUT_ROOT="$(realpath -e -- "${CHECKOUT}")"
+INSTALLER="$(realpath -e -- "${CHECKOUT}/scripts/install.sh")"
+if [[ "${INSTALLER}" != "${CHECKOUT_ROOT}/"* || ! -f "${INSTALLER}" ]]; then
+  echo "[install.sh] Bootstrap installer must be a file within the checkout." >&2
+  exit 1
+fi
+
+# Keep the wrapper alive to remove the temporary checkout after the installer exits.
+( exec bash "${INSTALLER}" "$@" )
