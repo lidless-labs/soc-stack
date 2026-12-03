@@ -59,11 +59,12 @@ setup() {
   [[ "${output}${stderr:-}" == *"component"* ]]
 }
 
-@test "deploy_one allocates static IPs by component index in dry-run" {
+@test "deploy_one uses the supplied static IP offset in dry-run" {
   parse_args \
     --components wazuh,misp \
     --ip-mode static \
     --ip-range 198.51.100.10/24 \
+    --gateway 198.51.100.1 \
     --dry-run \
     --state-dir "${SOC_STATE_DIR}" \
     --log-file "${SOC_LOG_FILE}"

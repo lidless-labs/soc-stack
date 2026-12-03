@@ -20,24 +20,39 @@ next_vmid() {
   printf '%s\n' "${candidate}"
 }
 
-# allocate_ip <base_cidr> <index>
-# Given base "198.51.100.10/24" and index 3, returns "198.51.100.13/24".
-# Fails if the resulting last octet would leave the valid host range
-# (255 is the /24 broadcast; larger CIDRs are still capped at the octet).
+# allocate_ip <base_cidr> <index> [gateway]
+# Check that the block from base through index contains only usable hosts.
+# When supplied, the gateway must be a usable host outside that block.
 allocate_ip() {
-  local base_cidr="$1"
-  local index="$2"
-  local base_ip="${base_cidr%/*}"
-  local cidr="${base_cidr#*/}"
-  local base_last="${base_ip##*.}"
-  local base_prefix="${base_ip%.*}"
-  local last=$((base_last + index))
-  if (( last > 254 )); then
-    printf 'allocate_ip: %s + index %s exceeds host range (last octet %d > 254)\n' \
-      "${base_cidr}" "${index}" "${last}" >&2
-    return 1
-  fi
-  printf '%s.%d/%s\n' "${base_prefix}" "${last}" "${cidr}"
+  python3 - "$@" <<'PYTHON'
+from ipaddress import IPv4Address, IPv4Interface
+import re
+import sys
+
+cidr, offset = sys.argv[1:3]
+try:
+    if not re.fullmatch(r"[0-9.]+/[0-9]{1,2}", cidr):
+        raise ValueError
+    base = IPv4Interface(cidr)
+    network = base.network
+    last = base.ip + int(offset)
+    if not network.network_address < base.ip <= last < network.broadcast_address:
+        raise ValueError
+except ValueError:
+    sys.exit("invalid ip range: use IPv4 CIDR with enough usable host addresses for all component offsets")
+
+if len(sys.argv) == 4:
+    try:
+        gateway = IPv4Address(sys.argv[3])
+    except ValueError:
+        sys.exit("invalid gateway: expected an IPv4 address")
+    if not network.network_address < gateway < network.broadcast_address:
+        sys.exit("invalid gateway: expected a usable host in the static subnet")
+    if base.ip <= gateway <= last:
+        sys.exit("invalid gateway: address overlaps the component block")
+
+print(f"{last}/{network.prefixlen}")
+PYTHON
 }
 
 # validate_bridge <name>

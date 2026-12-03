@@ -39,7 +39,7 @@ setup() {
   COMPONENTS_KNOWN=(example)
   COMPONENTS_DIR="${BATS_TEST_TMPDIR}/components"
   mkdir -p "${COMPONENTS_DIR}/example" "${SOC_STATE_DIR}" "${BATS_TEST_TMPDIR}/guests"
-  printf '#!/usr/bin/env bash\necho --cores 1\n' > "${COMPONENTS_DIR}/example/lxc-spec.sh"
+  printf '#!/usr/bin/env bash\nprintf -- "--net0 %%s\\n" "$SOC_NETWORK_CONFIG"\n' > "${COMPONENTS_DIR}/example/lxc-spec.sh"
   chmod +x "${COMPONENTS_DIR}/example/lxc-spec.sh"
   touch "${COMPONENTS_DIR}/example/"{deploy.sh,verify.sh,shared.lib.sh}
   PCT_CALLS="${BATS_TEST_TMPDIR}/pct-calls"
@@ -85,6 +85,7 @@ pct() {
         case "$1" in
           --tags) [[ -z "${tags}" ]] || return 1; tags="$2" ;;
           --hostname) hostname="$2" ;;
+          --net0) printf '%s\n' "$2" > "${BATS_TEST_TMPDIR}/net0" ;;
         esac
         shift
       done
@@ -497,4 +498,103 @@ assert_failed_install() {
   assert_success
   [[ "$(stat -c '%a' "${lock}")" == 600 ]]
   [[ "$(stat -c '%i' "${lock}")" == "${inode}" ]]
+}
+
+@test "network: DHCP VLAN is applied to pct net0" {
+  run run_install --vlan 4094
+  assert_success
+  [[ "$(cat "${BATS_TEST_TMPDIR}/net0")" == 'name=eth0,bridge=vmbr0,ip=dhcp,tag=4094' ]]
+}
+
+@test "network: static flag gateway is applied to pct net0" {
+  run run_install --ip-mode static --ip-range 192.0.2.10/24 --gateway 192.0.2.1
+  assert_success
+  [[ "$(cat "${BATS_TEST_TMPDIR}/net0")" == 'name=eth0,bridge=vmbr0,ip=192.0.2.10/24,gw=192.0.2.1' ]]
+}
+
+@test "network: static manifest gateway and VLAN are applied to pct net0" {
+  local manifest="${BATS_TEST_TMPDIR}/manifest.json"
+  cat > "${manifest}" <<'JSON'
+{"components":["example"],"preset":"standard","network":{"ip_mode":"static","ip_range":"192.0.2.10/24","gateway":"192.0.2.1","vlan":1}}
+JSON
+  run run_install --manifest "${manifest}"
+  assert_success
+  [[ "$(cat "${BATS_TEST_TMPDIR}/net0")" == 'name=eth0,bridge=vmbr0,ip=192.0.2.10/24,gw=192.0.2.1,tag=1' ]]
+  run run_install --manifest "${manifest}" --gateway 192.0.2.2 --dry-run --vmid-start 7001 \
+    --state-dir "${BATS_TEST_TMPDIR}/fresh"
+  assert_success
+  assert_output --partial 'ip=192.0.2.10/24,gw=192.0.2.2,tag=1'
+}
+
+@test "network: components retain the registry offsets across selections and octet boundaries" {
+  COMPONENTS_KNOWN=(wazuh thehive-cortex misp zeek-suricata dashboards mcp)
+  COMPONENTS_DIR="${REPO_ROOT}/scripts/components"
+  local selection manifest="${BATS_TEST_TMPDIR}/manifest.json"
+  cat > "${manifest}" <<'JSON'
+{"components":["misp"],"preset":"standard","network":{"ip_mode":"static","ip_range":"192.0.2.254/23","gateway":"192.0.2.1"}}
+JSON
+  for selection in wazuh,misp misp,wazuh misp; do
+    run run_install --components "${selection}" --manifest "${manifest}" --dry-run
+    assert_success
+    assert_output --regexp 's3-misp .*--net0 name=eth0,bridge=vmbr0,ip=192[.]0[.]3[.]0/23,gw=192[.]0[.]2[.]1'
+  done
+}
+
+@test "network: flag mode rejects invalid static plans and VLANs before calling pct" {
+  local range
+  for range in 192.0.2.999/24 192.0.2.10/33 192.0.2.10 192.0.2.0/24 192.0.2.254/25 192.0.2.1/30; do
+    COMPONENTS_KNOWN=(example two three four five six)
+    run run_install --ip-mode static --ip-range "${range}" --gateway 192.0.2.125
+    assert_failure 2
+    assert_output --partial 'invalid ip range'
+    [[ ! -s "${PCT_CALLS}" ]]
+  done
+
+  for gateway in '' 198.51.100.1 192.0.2.14 192.0.2.255; do
+    run run_install --ip-mode static --ip-range 192.0.2.10/24 --gateway "${gateway}"
+    assert_failure 2
+    assert_output --partial 'gateway'
+    [[ ! -s "${PCT_CALLS}" ]]
+  done
+
+  for vlan in 0 4095 999999999999999999999; do
+    run run_install --vlan "${vlan}"
+    assert_failure 2
+    assert_output --partial 'invalid vlan tag'
+    [[ ! -s "${PCT_CALLS}" ]]
+  done
+}
+
+@test "network: manifest mode rejects invalid plans before calling pct" {
+  local manifest="${BATS_TEST_TMPDIR}/manifest.json" network
+  for network in \
+    '{"ip_mode":"static","ip_range":"192.0.2.999/24","gateway":"192.0.2.1"}' \
+    '{"ip_mode":"static","ip_range":"192.0.2.10/99","gateway":"192.0.2.1"}' \
+    '{"ip_mode":"static","ip_range":"192.0.2.10/24"}' \
+    '{"ip_mode":"static","ip_range":"192.0.2.10/24","gateway":"198.51.100.1"}' \
+    '{"ip_mode":"static","ip_range":"192.0.2.10/24","gateway":"192.0.2.10"}' \
+    '{"ip_mode":"dhcp","vlan":4095}' \
+    '{"ip_mode":"dhcp","vlan":false}'; do
+    jq -n --argjson network "${network}" \
+      '{preset:"standard",components:["example"],network:$network}' > "${manifest}"
+    run run_install --manifest "${manifest}"
+    assert_failure 2
+    [[ ! -s "${PCT_CALLS}" ]]
+  done
+}
+
+@test "network: every value flag accepts equals including empty values and embedded equals" {
+  parse_args --components=example --preset=minimal --bridge=vmbr2 --storage=pool \
+    --ip-mode=static --ip-range=192.0.2.10/24 --gateway=192.0.2.1 --vlan=8 \
+    --vmid-start=7000 --ci-run-tag=soc-stack-ci-fixture --manifest=plan.json \
+    --state-dir=state --json-out=result=out.json --mcp-config-out=mcp.json \
+    --navigator-out= --log-file=install.log --mcp-bind-host=192.0.2.20 --health-report-out=health.json
+  [[ "${OPT_COMPONENTS} ${OPT_COMPONENTS_SET} ${OPT_PRESET} ${OPT_BRIDGE} ${OPT_STORAGE}" == 'example 1 minimal vmbr2 pool' ]]
+  [[ "${OPT_IP_MODE} ${OPT_IP_RANGE} ${OPT_GATEWAY} ${OPT_VLAN}" == 'static 192.0.2.10/24 192.0.2.1 8' ]]
+  [[ "${OPT_VMID_START} ${OPT_CI_TAG} ${OPT_MANIFEST} ${OPT_STATE_DIR}" == '7000 soc-stack-ci-fixture plan.json state' ]]
+  [[ "${OPT_JSON_OUT} ${OPT_MCP_CONFIG_OUT} ${OPT_NAVIGATOR_OUT} ${OPT_LOG_FILE}" == 'result=out.json mcp.json  install.log' ]]
+  [[ "${OPT_MCP_BIND_HOST} ${OPT_HEALTH_REPORT_OUT}" == '192.0.2.20 health.json' ]]
+  run parse_args --dry-run=1
+  assert_failure
+  assert_output --partial 'unknown flag'
 }

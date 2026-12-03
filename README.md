@@ -34,11 +34,22 @@ In a local terminal, omitting both `--components` and `--manifest` opens the com
 | `--components LIST` | Select `all` or a comma-separated list of component IDs. |
 | `--preset NAME` | Select `minimal`, `standard` (default), or `production` resource allocations. |
 | `--bridge NAME`, `--storage NAME` | Select the bridge and container storage. The defaults are `vmbr0` and `local-lvm`. |
-| `--ip-mode MODE`, `--ip-range CIDR` | Use DHCP by default or select `static` with an address range such as `192.0.2.10/24`. |
+| `--ip-mode MODE` | Use `dhcp` (default) or `static`. |
+| `--ip-range CIDR`, `--gateway ADDRESS` | Set the first IPv4 address and prefix, and the gateway. Both are required for static mode. |
+| `--vlan TAG` | Tag the container network interface with a VLAN ID from 1 to 4094. |
 | `--manifest PATH` | Read the component selection, preset, and network settings from JSON. |
 | `--force`, `--no-integrate` | Redeploy selected components already marked deployed, or skip the integration phase, respectively. |
 | `--health-report` | Check an existing installation and emit a read-only health summary. |
 | `--help` | Show the full option list, including output paths. |
+
+Value flags accept either `--flag value` or `--flag=value`. This dry run shows a static configuration for MISP.
+
+```bash
+sudo bash install.sh --dry-run --components=misp --ip-mode=static \
+  --ip-range=192.0.2.10/24 --gateway=192.0.2.1 --vlan=120
+```
+
+For a JSON manifest, set the same options with `network.ip_mode`, `network.ip_range`, `network.gateway`, and `network.vlan`. The first address in the range goes to Wazuh, followed by TheHive+Cortex, MISP, Zeek+Suricata, dashboards, and MCP. MISP gets `192.0.2.12/24` in the example above, even when it is the only selected component. Reserve six consecutive usable addresses in the subnet and choose a usable gateway in the same subnet outside that block. The installer applies these network settings when it creates containers. Before adding components to a static installation created by an older version, check existing container addresses against the new plan.
 
 The installer skips components whose state already says `deployed` unless you pass `--force`. It stores per-component state under `/var/lib/soc-stack/state/` by default. See the [installer source](scripts/install.sh) for flag handling and exit codes.
 
