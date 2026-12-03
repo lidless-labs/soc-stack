@@ -62,6 +62,7 @@ setup() {
 @test "deploy_one allocates static IPs by component index in dry-run" {
   parse_args \
     --components wazuh,misp \
+    --storage mock-pool \
     --ip-mode static \
     --ip-range 198.51.100.10/24 \
     --dry-run \
@@ -88,7 +89,7 @@ setup() {
 }
 
 @test "deploy_one secures state and secret directories before private pulls" {
-  parse_args --components wazuh --state-dir "${SOC_STATE_DIR}" --log-file "${SOC_LOG_FILE}"
+  parse_args --components wazuh --storage mock-pool --state-dir "${SOC_STATE_DIR}" --log-file "${SOC_LOG_FILE}"
   source_libs
   local manifest
   manifest="$(build_manifest)"

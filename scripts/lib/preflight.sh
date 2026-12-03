@@ -45,10 +45,32 @@ check_bridge() {
   fi
 }
 
+# List active container storage in the order reported by Proxmox.
+list_active_rootdir_storage() {
+  local status
+  if ! status="$(LC_ALL=C pvesm status --content rootdir)"; then
+    msg_error "could not query Proxmox storage for rootdir support"
+    return 1
+  fi
+  awk 'NF >= 7 && $3 == "active" {print $1}' <<< "${status}"
+}
+
+detect_storage() {
+  local pools
+  pools="$(list_active_rootdir_storage)" || return 1
+  if [[ -z "${pools}" ]]; then
+    msg_error "no active storage supporting rootdir on host"
+    return 1
+  fi
+  printf '%s\n' "${pools%%$'\n'*}"
+}
+
 check_storage() {
-  local storage="$1"
-  if ! pvesm status 2>/dev/null | awk 'NR>1 {print $1}' | grep -qx "${storage}"; then
-    msg_error "storage ${storage} not configured on host"
+  local storage="$1" pools
+  pools="$(list_active_rootdir_storage)" || return 1
+  if [[ -z "${storage}" || "${storage}" == *$'\n'* ]] ||
+     ! grep -Fxq -- "${storage}" <<< "${pools}"; then
+    msg_error "storage ${storage} is not an active pool supporting rootdir on host"
     return 1
   fi
 }

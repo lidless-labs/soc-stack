@@ -71,7 +71,7 @@ Flags:
   --components LIST     CSV of components or "all" (default: all)
   --preset NAME         minimal|standard|production (default: standard)
   --bridge NAME         Proxmox bridge (default: vmbr0)
-  --storage NAME        Storage pool (default: auto-detect)
+  --storage NAME        Storage pool (default: first active pool supporting rootdir)
   --ip-mode MODE        dhcp|static (default: dhcp)
   --ip-range CIDR       Required if --ip-mode=static
   --vlan TAG            Optional VLAN tag
@@ -616,7 +616,7 @@ create_component_lxc() {
   local -n cached_template="$6"
   local bridge storage ip_mode
   bridge="$(jq -r '.network.bridge' <<< "${manifest}")" || return 1
-  storage="$(jq -r '.network.storage // "local-lvm"' <<< "${manifest}")" || return 1
+  storage="$(jq -er '.network.storage | select(type == "string" and length > 0)' <<< "${manifest}")" || return 1
   ip_mode="$(jq -r '.network.ip_mode' <<< "${manifest}")" || return 1
 
   # Resolve once per run, and only if a component needs a new guest.
@@ -1010,14 +1010,21 @@ main() (
   check_proxmox_version || return 1
   [[ "${OPT_DRY_RUN}" == "1" ]] || bootstrap_deps || return 1
   check_deps          || return 1
-  check_bridge "${OPT_BRIDGE}" || return 1
-  if [[ -n "${OPT_STORAGE}" ]]; then
-    check_storage "${OPT_STORAGE}" || return 1
-  fi
 
-  # Build manifest
-  local manifest
+  # Validate the same network settings used by the deployment plan.
+  local manifest bridge storage
   manifest="$(build_manifest)" || return 2
+  bridge="$(jq -r '.network.bridge' <<< "${manifest}")" || return 2
+  storage="$(jq -er '.network.storage | if . == null then "" else strings end' <<< "${manifest}")" || {
+    msg_error "manifest network.storage must be a string"
+    return 2
+  }
+  check_bridge "${bridge}" || return 1
+  if [[ -z "${storage}" ]]; then
+    storage="$(detect_storage)" || return 1
+  fi
+  check_storage "${storage}" || return 1
+  manifest="$(jq --arg storage "${storage}" '.network.storage = $storage' <<< "${manifest}")" || return 2
 
   if [[ "${OPT_DRY_RUN}" == "1" ]]; then
     msg_info "[dry-run] effective manifest:"
