@@ -166,7 +166,7 @@ setup() {
   local out="${BATS_TEST_TMPDIR}/result.json"
   umask 0002
   jq() {
-    if [[ "$1" == -n ]]; then
+    if [[ " $* " == *" --arg installed_at "* ]]; then
       [[ ! -e "${out}" ]] || return 1
     fi
     command jq "$@"
@@ -183,7 +183,7 @@ setup() {
   mkdir -m 1775 "${out%/*}"
   printf '%s\n' 'previous report' > "${out}"
   jq() {
-    if [[ "$1" == -n ]]; then
+    if [[ " $* " == *" --arg installed_at "* ]]; then
       printf '%s\n' 'partial report'
       return 5
     fi
