@@ -8,12 +8,13 @@ setup() {
   export DASH_ROOT="${BATS_TEST_TMPDIR}/guest"
   export DASH_CALLS="${BATS_TEST_TMPDIR}/calls"
   export EXPECTED_VERVET=924779ee369cdc3920dc89674552bf39d0814e2e
-  export EXPECTED_HOTWASH=ee99a01031117549f91ae21bc31d2e6b5e3a8b0e
+  export EXPECTED_HOTWASH=d008c0671798c4ee32f2630e23c2d042b66ea6eb
 
   local bin="${BATS_TEST_TMPDIR}/bin"
   mkdir -p "${bin}" "${DASH_ROOT}"/etc/{systemd/system,nginx/sites-available,nginx/sites-enabled}
   export PATH="${bin}:${PATH}"
   sed -e "s|/opt/s3-dashboards|${DASH_ROOT}/apps|g" -e "s|/etc/|${DASH_ROOT}/etc/|g" \
+    -e "s|/usr/share/keyrings/|${DASH_ROOT}/usr/share/keyrings/|g" \
     "${REPO_ROOT}/scripts/components/dashboards/deploy.sh" > "${BATS_TEST_TMPDIR}/deploy.sh"
   cat > "${bin}/mock" <<'MOCK'
 #!/usr/bin/env bash

@@ -78,7 +78,7 @@ EOF
 VERVET_REPO="https://github.com/lidless-labs/vervet.git"
 VERVET_REF="924779ee369cdc3920dc89674552bf39d0814e2e" # v0.1.1
 HOTWASH_REPO="https://github.com/lidless-labs/hotwash.git"
-HOTWASH_REF="ee99a01031117549f91ae21bc31d2e6b5e3a8b0e" # mcp-v0.3.0
+HOTWASH_REF="d008c0671798c4ee32f2630e23c2d042b66ea6eb" # v0.2.2
 
 INSTALL_DIR="/opt/s3-dashboards"
 VERVET_DIR="${INSTALL_DIR}/vervet"
