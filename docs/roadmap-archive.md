@@ -33,6 +33,9 @@ release note.
 - [#17](https://github.com/lidless-labs/soc-stack/issues/17) opt-in post-install continuous health report ([PR #23](https://github.com/lidless-labs/soc-stack/pull/23))
 - [#7](https://github.com/lidless-labs/soc-stack/issues/7) stop on Ubuntu template download failure ([PR #33](https://github.com/lidless-labs/soc-stack/pull/33))
 - [#19](https://github.com/lidless-labs/soc-stack/issues/19) Hyper-V guidance moved out of installer gotchas ([PR #48](https://github.com/lidless-labs/soc-stack/pull/48))
+- [#10](https://github.com/lidless-labs/soc-stack/issues/10) static networking: VLAN, gateway, stable addresses, `--flag=value` ([PR #54](https://github.com/lidless-labs/soc-stack/pull/54))
+- [#12](https://github.com/lidless-labs/soc-stack/issues/12) result JSON reports real integration results and errors ([PR #57](https://github.com/lidless-labs/soc-stack/pull/57))
+- [#14](https://github.com/lidless-labs/soc-stack/issues/14) Proxmox VE 7 or later requirement stated and tested ([PR #56](https://github.com/lidless-labs/soc-stack/pull/56))
 
 ### Major v1 capabilities already in the tree
 

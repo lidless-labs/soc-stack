@@ -10,16 +10,14 @@ stay aligned. Completed and abandoned items live in
 Correctness and reliability bugs queued for the next fix slice:
 
 - [#9](https://github.com/lidless-labs/soc-stack/issues/9) integration assertions cannot authenticate against the redacted result JSON
-- [#10](https://github.com/lidless-labs/soc-stack/issues/10) validate static networking semantically in flag and manifest modes
 - [#11](https://github.com/lidless-labs/soc-stack/issues/11) honor explicitly supplied default-valued manifest overrides
-- [#12](https://github.com/lidless-labs/soc-stack/issues/12) result JSON reports skipped or soft-failed integrations as success
-- [#14](https://github.com/lidless-labs/soc-stack/issues/14) align Proxmox version enforcement, error text, and tests
 
 ## Next
 
 Enhancement backlog and smaller chores sized for single implementation slices:
 
-- [#8](https://github.com/lidless-labs/soc-stack/issues/8) harden the documented remote installer (checksums, pinned versions, correct org)
+- [#8](https://github.com/lidless-labs/soc-stack/issues/8) checksum-verified release downloads for the remote installer (pinned installs and org links shipped in PR #58)
+- [#55](https://github.com/lidless-labs/soc-stack/issues/55) per-run identity for integration teardown (ephemeral runners)
 
 ## Deferred
 
