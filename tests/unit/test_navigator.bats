@@ -9,6 +9,7 @@ setup() {
   export SOC_STACK_VERSION="1.0.0-test"
   mkdir -p "${SOC_STATE_DIR}/state"
   source_lib logging
+  source_lib json-out
   source "${REPO_ROOT}/scripts/lib/navigator.sh"
 }
 
@@ -120,4 +121,16 @@ write_state() {
     --out "${out}"
   assert_success
   jq -e '[.techniques[].techniqueID] | index("T1566") != null' "${out}"
+}
+
+@test "output permissions: standalone Navigator export preserves shared parent" {
+  local parent="${BATS_TEST_TMPDIR}/shared"
+  mkdir -m 0775 "${parent}"
+
+  run "${REPO_ROOT}/tools/export-navigator-layer.sh" --state-dir "${SOC_STATE_DIR}" --out "${parent}/layer.json"
+
+  assert_success
+  [[ "$(stat -c '%a' "${parent}")" == 775 ]]
+  [[ "$(stat -c '%a' "${parent}/layer.json")" == 600 ]]
+  jq -e '.domain == "enterprise-attack"' "${parent}/layer.json"
 }

@@ -333,7 +333,6 @@ emit_health_report() {
   local result_json_path="${3:-/root/soc-stack.json}"
   local mcp_config_path="${4:-/root/mcp-clients.json}"
 
-  secure_parent_dir "${out}"
   secure_dir "${SOC_STATE_DIR}"
 
   local checked_at
@@ -434,8 +433,7 @@ emit_health_report() {
       summary: $summary
     }')"
 
-  printf '%s\n' "${report}" > "${out}"
-  chmod 600 "${out}" 2>/dev/null || true
+  write_private_output "${out}" printf '%s\n' "${report}" || return 1
   printf '%s\n' "${report}"
 
   case "${overall}" in

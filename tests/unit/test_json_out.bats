@@ -148,3 +148,59 @@ setup() {
   mode="$(stat -c "%a" "${out}")"
   [[ "${mode}" == "600" ]]
 }
+
+@test "output permissions: result keeps shared parent and secures state and secrets" {
+  local parent="${BATS_TEST_TMPDIR}/shared"
+  mkdir -m 0775 "${parent}"
+  mkdir -p "${SOC_SECRETS_DIR}"
+  chmod 0775 "${SOC_STATE_DIR}/state" "${SOC_SECRETS_DIR}"
+
+  emit_final_json "${parent}/result.json"
+
+  [[ "$(stat -c '%a' "${parent}")" == 775 ]]
+  [[ "$(stat -c '%a' "${SOC_STATE_DIR}/state")" == 700 ]]
+  [[ "$(stat -c '%a' "${SOC_SECRETS_DIR}")" == 700 ]]
+}
+
+@test "output permissions: result is private before its first write and renamed into place" {
+  local out="${BATS_TEST_TMPDIR}/result.json" private_file=""
+  umask 0002
+  jq() {
+    if [[ "$1" == -n ]]; then
+      [[ ! -e "${out}" ]] || return 1
+      local writer_pid="${BASHPID}"
+      [[ "$(stat -Lc '%a' "/proc/${writer_pid}/fd/1")" == 600 ]] || return 1
+    fi
+    command jq "$@"
+  }
+  mv() {
+    private_file="${@: -2:1}"
+    [[ "${private_file%/*}" == "${out%/*}" && "${private_file}" != "${out}" ]] || return 1
+    [[ "$(stat -c '%a' "${private_file}")" == 600 ]] || return 1
+    command mv "$@"
+  }
+
+  emit_final_json "${out}"
+
+  [[ -n "${private_file}" && ! -e "${private_file}" ]]
+  [[ "$(stat -c '%a' "${out}")" == 600 ]]
+  jq -e '.version == "1.0"' "${out}"
+}
+
+@test "output permissions: failed result serialization preserves the prior report" {
+  local out="${BATS_TEST_TMPDIR}/shared/result.json"
+  mkdir -m 0775 "${out%/*}"
+  printf '%s\n' 'previous report' > "${out}"
+  jq() {
+    if [[ "$1" == -n ]]; then
+      printf '%s\n' 'partial report'
+      return 5
+    fi
+    command jq "$@"
+  }
+
+  run emit_final_json "${out}"
+  assert_failure
+  [[ "$(cat "${out}")" == 'previous report' ]]
+  [[ "$(find "${out%/*}" -mindepth 1 -maxdepth 1 | wc -l)" -eq 1 ]]
+}

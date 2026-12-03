@@ -44,3 +44,29 @@ setup() {
   msg_info "first message"
   [[ -f "${SOC_LOG_FILE}" ]]
 }
+
+@test "output permissions: log privately creates a file in a shared parent and appends" {
+  local parent="${BATS_TEST_TMPDIR}/shared"
+  mkdir -m 0775 "${parent}"
+  SOC_LOG_FILE="${parent}/install.log"
+  umask 0002
+
+  msg_info "first message"
+  msg_info "second message"
+
+  [[ "$(stat -c '%a' "${parent}")" == 775 ]]
+  [[ "$(stat -c '%a' "${SOC_LOG_FILE}")" == 600 ]]
+  [[ "$(wc -l < "${SOC_LOG_FILE}")" -eq 2 ]]
+}
+
+@test "output permissions: log skips a destination symlink and still writes to stderr" {
+  local target="${BATS_TEST_TMPDIR}/destination"
+  printf '%s\n' 'original contents' > "${target}"
+  ln -s "${target}" "${SOC_LOG_FILE}"
+
+  run --separate-stderr msg_info "still visible"
+
+  assert_success
+  [[ "${stderr}" == *"still visible"* ]]
+  [[ "$(cat "${target}")" == 'original contents' ]]
+}

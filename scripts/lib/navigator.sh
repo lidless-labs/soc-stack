@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/lib/navigator.sh - emit a MITRE ATT&CK Navigator coverage layer
 # from deployed component state + the declarative attack-coverage map.
-# Requires: jq, lib/json-out.sh (state_file helpers optional; uses SOC_STATE_DIR)
+# Requires: jq, lib/logging.sh, lib/json-out.sh
 
 : "${SOC_STATE_DIR:=/var/lib/soc-stack}"
 
@@ -134,7 +134,7 @@ emit_navigator_layer() {
   local out="$1"
   local map_path="${2:-${NAVIGATOR_COVERAGE_MAP}}"
   local coverage_json sources_json tech_acc max_score
-  local installed_at parent
+  local installed_at
 
   if [[ -z "${out}" ]]; then
     printf 'emit_navigator_layer: output path required\n' >&2
@@ -149,12 +149,6 @@ emit_navigator_layer() {
     return 1
   fi
 
-  parent="$(dirname "${out}")"
-  if [[ "${parent}" != "." ]]; then
-    mkdir -p "${parent}"
-    chmod 700 "${parent}" 2>/dev/null || true
-  fi
-
   sources_json="$(_navigator_collect_sources "${coverage_json}")"
   tech_acc="$(_navigator_accumulate_techniques "${coverage_json}" "${sources_json}")"
   max_score="$(jq '[.[].score] | max // 1' <<< "${tech_acc}")"
@@ -163,7 +157,7 @@ emit_navigator_layer() {
   fi
   installed_at="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
 
-  jq -n \
+  write_private_output "${out}" jq -n \
     --argjson cov "${coverage_json}" \
     --argjson acc "${tech_acc}" \
     --argjson sources "${sources_json}" \
@@ -221,7 +215,5 @@ emit_navigator_layer() {
         selectSubtechniquesWithParent: false,
         selectVisibleTechniques: false
       }
-    ' > "${out}"
-
-  chmod 600 "${out}" 2>/dev/null || true
+    '
 }

@@ -196,3 +196,15 @@ setup() {
     [[ "$(wc -l < "${MOCK_PCT_CALLS_LOG}")" -eq "${count}" ]]
   done
 }
+
+@test "output permissions: degraded health report preserves shared parent and matches stdout" {
+  local parent="${BATS_TEST_TMPDIR}/shared"
+  mkdir -m 0775 "${parent}"
+
+  run emit_health_report "${parent}/health.json" wazuh "${parent}/missing-result.json"
+
+  assert_failure 1
+  [[ "$(stat -c '%a' "${parent}")" == 775 ]]
+  [[ "$(stat -c '%a' "${parent}/health.json")" == 600 ]]
+  [[ "${output}" == "$(cat "${parent}/health.json")" ]]
+}

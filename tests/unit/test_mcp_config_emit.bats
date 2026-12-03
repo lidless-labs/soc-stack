@@ -56,3 +56,29 @@ EOF
   jq -e '.mcpServers | length == 9' "${out}"
   jq -e '.mcpServers.sophos | has("url") and has("type") and has("headers")' "${out}"
 }
+
+@test "output permissions: MCP creates nested private directories under a permissive umask" {
+  local parent="${BATS_TEST_TMPDIR}/one/two"
+  umask 0002
+
+  emit_mcp_config "${parent}/mcp.json"
+
+  [[ "$(stat -c '%a' "${parent%/*}")" == 700 ]]
+  [[ "$(stat -c '%a' "${parent}")" == 700 ]]
+  [[ "$(stat -c '%a' "${parent}/mcp.json")" == 600 ]]
+}
+
+@test "output permissions: MCP replaces a destination symlink and preserves its target" {
+  local out="${BATS_TEST_TMPDIR}/mcp.json"
+  local target="${BATS_TEST_TMPDIR}/destination"
+  printf '%s\n' 'original contents' > "${target}"
+  chmod 0644 "${target}"
+  ln -s "${target}" "${out}"
+
+  emit_mcp_config "${out}"
+
+  [[ ! -L "${out}" ]]
+  [[ "$(cat "${target}")" == 'original contents' ]]
+  [[ "$(stat -c '%a' "${target}")" == 644 ]]
+  jq -e '.mcpServers == {}' "${out}"
+}
