@@ -18,6 +18,7 @@ setup() {
 shift
 case "$1" in
   "sudo -n /usr/local/sbin/soc-stack-ci-host "*)
+    printf '%s\n' "$1" >> "${CI_FIXTURE}/ssh-calls"
     bash -c "${1/sudo -n \/usr\/local\/sbin\/soc-stack-ci-host/bash ${CI_FIXTURE}\/ci-host.sh}"
     ;;
   "mkdir -p "*) exit 1 ;; # The base boot path must never reach rsync.
@@ -74,7 +75,7 @@ MOCK
 echo "pve-manager/${PVE_VERSION:-9.3.1}/fixture"
 MOCK
   chmod +x "${CI_FIXTURE}/bin/"*
-  # Redirect fixed host paths into the mock host. The base has no CI wrapper.
+  # Redirect fixed host paths into the mock host.
   if [[ -f "${REPO_ROOT}/tools/soc-stack-ci-host.sh" ]]; then
     sed 's#^CI_ROOT=.*#CI_ROOT="${CI_FIXTURE}"#' \
       "${REPO_ROOT}/tools/soc-stack-ci-host.sh" > "${CI_FIXTURE}/ci-host.sh"
@@ -247,18 +248,34 @@ teardown_ci() {
 
 seed_approved_checkout() {
   local checkout="${BATS_TEST_TMPDIR}/approved"
-  mkdir -p "${checkout}/scripts" "${checkout}/tests/integration"
+  mkdir -p "${checkout}/scripts/lib" "${checkout}/tests/integration"
+  cp "${REPO_ROOT}/scripts/lib/"{logging.sh,json-out.sh,output_path.py} "${checkout}/scripts/lib/"
+  cp "${REPO_ROOT}/tests/integration/assert-mcp.sh" "${checkout}/tests/integration/"
   cat > "${checkout}/scripts/install.sh" <<'MOCK'
 set -eu
 while (( $# )); do
   case "$1" in
     --ci-run-tag) tag="$2" ;;
     --state-dir) work_dir="$2" ;;
+    --json-out) result="$2" ;;
+    --include-secrets-json) include_secrets=1 ;;
   esac
   shift
 done
 printf 'tags: %s\nmeta: ctime=1700000000\n' "${tag}" > "${CI_FIXTURE}/configs/9001.conf"
 printf '9001 1700000000 %s\n' "${tag}" > "${work_dir}/vmids"
+mkdir -p "${work_dir}/state"
+printf '{"status":"deployed"}\n' > "${work_dir}/state/wazuh.json"
+if [[ "${MCP_FIXTURE:-0}" == 1 ]]; then
+  jq -n --arg token "${MCP_TEST_CREDENTIAL:-}" '
+    {status: "deployed", mcp_endpoints: [
+      {name: "fixture", url: "http://192.0.2.20/sse", token: $token}
+    ]}' > "${work_dir}/state/mcp.json"
+fi
+SOC_STATE_DIR="${work_dir}"
+source scripts/lib/logging.sh
+source scripts/lib/json-out.sh
+emit_final_json "${result}" "${include_secrets:-0}"
 echo 'approved install'
 MOCK
   printf 'echo "mock assertion failed" >&2\nexit 7\n' > "${checkout}/tests/integration/assert-wazuh.sh"
@@ -345,4 +362,124 @@ MOCK
   assert_output --partial 'CI requires Proxmox VE 9.3'
   [ ! -s "${CALLS}" ]
   [ ! -e "${CI_FIXTURE}/soc-stack-ci-gh-42-2-wazuh" ]
+}
+
+boot_ci() {
+  bash "${REPO_ROOT}/tests/integration/ci-helpers/boot-test-env.sh" "$1"
+}
+
+seed_mcp_checkout() {
+  seed_approved_checkout
+  export MCP_FIXTURE=1
+  export MCP_TEST_CREDENTIAL=fixture-value
+  export RUN_DIR="${CI_FIXTURE}/soc-stack-ci-gh-42-2-mcp"
+  cat > "${CI_FIXTURE}/bin/curl" <<'MOCK'
+#!/usr/bin/env bash
+set -eu
+[[ "$*" != *"${MCP_TEST_CREDENTIAL}"* ]] || touch "${CI_FIXTURE}/credential-in-argv"
+while (( $# )); do
+  if [[ "$1" == --header && "$2" == @- ]]; then
+    IFS= read -r header
+    if [[ "${header}" == "Authorization: Bearer ${MCP_TEST_CREDENTIAL}" ]]; then
+      echo 'authenticated' >> "${CI_FIXTURE}/http-calls"
+      printf 200
+      exit
+    fi
+    echo 'rejected header' >> "${CI_FIXTURE}/http-calls"
+    printf 401
+    exit
+  fi
+  shift
+done
+echo 'anonymous' >> "${CI_FIXTURE}/http-calls"
+printf 401
+MOCK
+  printf '#!/bin/bash\nexit 0\n' > "${CI_FIXTURE}/bin/sleep"
+  chmod +x "${CI_FIXTURE}/bin/curl" "${CI_FIXTURE}/bin/sleep"
+}
+
+@test "CI boot requests assertions for the same validated run and target" {
+  seed_approved_checkout
+  run boot_ci wazuh
+  assert_failure 7
+  [ "$(sed -n '2p' "${CI_FIXTURE}/ssh-calls")" =     'sudo -n /usr/local/sbin/soc-stack-ci-host assert wazuh gh-42-2' ]
+}
+
+@test "host refuses assertions for a run other than the active run" {
+  seed_run
+  run bash "${CI_FIXTURE}/ci-host.sh" assert all gh-43-2
+  assert_failure 1
+  assert_output 'Assertion request does not match the active CI run'
+  [ ! -s "${CALLS}" ]
+}
+
+@test "host assertion keeps its input private and authenticates MCP through stdin" {
+  seed_mcp_checkout
+  # Inspect the actual file passed to the assertion while it is still open.
+  mv "${CI_FIXTURE}/bin/curl" "${CI_FIXTURE}/bin/mock-curl"
+  cat > "${CI_FIXTURE}/bin/curl" <<'MOCK'
+#!/usr/bin/env bash
+set -eu
+for path in "${RUN_DIR}"/.assert-result.*; do
+  [[ "$(stat -c %a "$path")" == 600 ]] || exit 2
+  jq -e '.components[] | select(.name == "mcp") |
+    .mcp_endpoints[0].token != "REDACTED"' "$path" >/dev/null
+done
+exec mock-curl "$@"
+MOCK
+  chmod +x "${CI_FIXTURE}/bin/curl"
+
+  run boot_ci mcp
+  assert_success
+  [ "$(cat "${CI_FIXTURE}/http-calls")" = $'anonymous\nrejected header\nauthenticated' ]
+  [ ! -e "${CI_FIXTURE}/credential-in-argv" ]
+  refute_output --partial "${MCP_TEST_CREDENTIAL}"
+  ! compgen -G "${RUN_DIR}/.assert-result.*"
+}
+
+@test "CI fails visibly before probing when an assertion credential is missing" {
+  seed_mcp_checkout
+  export MCP_TEST_CREDENTIAL=
+  run boot_ci mcp
+  assert_failure 1
+  assert_output --partial 'mcp_endpoints with empty url or token: fixture'
+  [ ! -e "${CI_FIXTURE}/http-calls" ]
+}
+
+@test "CI assertions pass while the result report stays redacted and private" {
+  seed_mcp_checkout
+  run boot_ci mcp
+  assert_success
+  [ "$(stat -c %a "${RUN_DIR}/result.json")" = 600 ]
+  [ "$(jq -r '.components[] | select(.name == "mcp") |
+    .mcp_endpoints[0].token' "${RUN_DIR}/result.json")" = REDACTED ]
+}
+
+@test "full-stack Cortex wiring probe reads TheHive auth from stdin" {
+  seed_mcp_checkout
+  cat > "${CI_FIXTURE}/bin/pct" <<'MOCK'
+#!/bin/bash
+[[ "$1" == exec ]]
+MOCK
+  cat > "${CI_FIXTURE}/bin/curl" <<'MOCK'
+#!/bin/bash
+[[ "$*" != *"${MCP_TEST_CREDENTIAL}"* ]] || exit 1
+[[ "$*" == *'--header @-'* ]] || exit 1
+IFS= read -r header
+[[ "${header}" == "Authorization: Bearer ${MCP_TEST_CREDENTIAL}" ]] || exit 1
+printf 'S3-CORTEX'
+MOCK
+  chmod +x "${CI_FIXTURE}/bin/pct" "${CI_FIXTURE}/bin/curl"
+  jq -n --arg key "${MCP_TEST_CREDENTIAL}" '{
+    components: [
+      {name: "thehive-cortex", thehive: {url: "http://192.0.2.20", api_key: $key}},
+      {name: "wazuh", lxc: {vmid: 9001}},
+      {name: "zeek-suricata", lxc: {vmid: 9002}},
+      {name: "mcp", lxc: {vmid: 9003}}
+    ]
+  }' > "${CI_FIXTURE}/integration-result.json"
+  chmod 600 "${CI_FIXTURE}/integration-result.json"
+  run bash "${REPO_ROOT}/tests/integration/assert-all-integrations.sh" "${CI_FIXTURE}/integration-result.json"
+  assert_success
+  assert_output --partial 'integrations: 5 pass, 0 fail'
 }

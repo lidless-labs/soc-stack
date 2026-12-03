@@ -50,8 +50,8 @@ fi
 # 2. TheHive <-> Cortex: config endpoint lists S3-CORTEX
 # -----------------------------------------------------------------------
 if [[ -n "${th_url}" && -n "${th_key}" ]]; then
-  body="$(curl -sk -H "Authorization: Bearer ${th_key}" \
-    --max-time 10 "${th_url}/api/v1/config/cortex" 2>/dev/null || echo "")"
+  body="$(curl -fsk --header @- --max-time 10 "${th_url}/api/v1/config/cortex" \
+    < <(printf 'Authorization: Bearer %s\n' "${th_key}") 2>/dev/null || true)"
   if grep -q 'S3-CORTEX' <<< "${body}"; then
     mark_pass "TheHive <-> Cortex link configured"
   else

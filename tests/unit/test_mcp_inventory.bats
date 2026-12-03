@@ -406,12 +406,17 @@ STUB
   mkdir -p "${BATS_TEST_TMPDIR}/http-bin"
   cat > "${BATS_TEST_TMPDIR}/http-bin/curl" <<'STUB'
 #!/usr/bin/env bash
-for arg in "$@"; do
-  if [[ "${arg}" == "Authorization: Bearer fixture" ]]; then
-    printf '%s\n' "${*: -1}" >> "${MCP_HTTP_CALLS}"
-    printf 200
-    exit 0
+while (( $# )); do
+  if [[ "$1" == --header && "${2:-}" == @- ]]; then
+    IFS= read -r header
+    if [[ "${header}" == "Authorization: Bearer fixture" ]]; then
+      printf '%s\n' "${*: -1}" >> "${MCP_HTTP_CALLS}"
+      printf 200
+      exit 0
+    fi
+    break
   fi
+  shift
 done
 printf 401
 STUB

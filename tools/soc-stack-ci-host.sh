@@ -19,22 +19,56 @@ fi
 marker="soc-stack-ci-${run_key}-${target}"
 active_file="${CI_ROOT}/active-run"
 
-# Serialize deploy, teardown and reaping on this host.
+# Serialize deploy, assertions, teardown and reaping on this host.
 exec 9>"${CI_ROOT}/cleanup.lock"
 flock 9
 
+assert_run() (
+  local assertion_result component
+  if [[ ! -f "${work_dir}/boot-complete" ]]; then
+    echo 'The active CI run has not completed boot' >&2
+    return 1
+  fi
+
+  # Keep the installer report redacted. Build the assertions' view from the
+  # private component state, using file paths as jq arguments.
+  assertion_result="$(mktemp "${work_dir}/.assert-result.XXXXXX")"
+  trap 'rm -f -- "${assertion_result}"' EXIT
+  if ! jq -ne '{components: [inputs | . + {
+      name: (input_filename | split("/") | last | rtrimstr(".json"))
+    }]}' "${work_dir}"/state/*.json > "${assertion_result}" 2>/dev/null; then
+    echo 'Could not read component state for assertions' >&2
+    exit 1
+  fi
+
+  cd "${work_dir}/checkout"
+  if [[ "${target}" == all ]]; then
+    for component in wazuh thehive-cortex misp zeek-suricata dashboards mcp; do
+      bash "tests/integration/assert-${component}.sh" "${assertion_result}"
+    done
+    bash tests/integration/assert-all-integrations.sh "${assertion_result}"
+  else
+    bash "tests/integration/assert-${target}.sh" "${assertion_result}"
+  fi
+)
+
 case "${action}" in
-  teardown)
+  assert|teardown)
     [[ $# -eq 3 ]] || exit 64
-    # This binds teardown to the active run. It does not authenticate the
-    # caller: any gh-runner process can name the active run. See the trust
-    # boundary in docs/operations/ci.md.
+    # Any gh-runner process can name the active run. See the trust boundary
+    # in docs/operations/ci.md.
+    request=Teardown
+    [[ "${action}" != assert ]] || request=Assertion
     if [[ ! -f "${active_file}" ]] || ! IFS= read -r active_marker < "${active_file}" ||
        [[ "${marker}" != "${active_marker}" ]]; then
-      echo 'Teardown request does not match the active CI run' >&2
+      echo "${request} request does not match the active CI run" >&2
       exit 1
     fi
     work_dir="${CI_ROOT}/${active_marker}"
+    if [[ "${action}" == assert ]]; then
+      assert_run
+      exit 0
+    fi
     if [[ ! -d "${work_dir}" ]]; then
       rm -f -- "${active_file}"
       echo 'The active CI run workspace is missing' >&2
@@ -52,7 +86,7 @@ case "${action}" in
       exit 1
     fi
     ;;
-  *) echo "expected boot or teardown" >&2; exit 64 ;;
+  *) echo "expected boot, assert or teardown" >&2; exit 64 ;;
 esac
 
 # Archive only the commit approved by the operator. The runner supplies no
@@ -94,11 +128,4 @@ bash scripts/install.sh --components "${target}" --preset minimal \
   --json-out "${result}" --mcp-config-out "${work_dir}/mcp-clients.json" \
   --navigator-out "${work_dir}/navigator.json" --log-file "${work_dir}/install.log"
 
-if [[ "${target}" == all ]]; then
-  for component in wazuh thehive-cortex misp zeek-suricata dashboards mcp; do
-    bash "tests/integration/assert-${component}.sh" "${result}"
-  done
-  bash tests/integration/assert-all-integrations.sh "${result}"
-else
-  bash "tests/integration/assert-${target}.sh" "${result}"
-fi
+: > "${work_dir}/boot-complete"

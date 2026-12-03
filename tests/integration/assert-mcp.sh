@@ -50,8 +50,8 @@ for grace in 0 5 10 15 20 30 45 60; do
   all_up=1
   while IFS=$'\t' read -r endpoint token; do
     anon="$(http_code "${endpoint}")"
-    wrong="$(http_code -H "Authorization: Bearer wrong-${token}" "${endpoint}")"
-    good="$(http_code -H "Authorization: Bearer ${token}" "${endpoint}")"
+    wrong="$(http_code --header @- "${endpoint}" < <(printf 'Authorization: Bearer wrong-%s\n' "${token}"))"
+    good="$(http_code --header @- "${endpoint}" < <(printf 'Authorization: Bearer %s\n' "${token}"))"
     if [[ "${anon}" != "401" || "${wrong}" != "401" || "${good}" != "200" ]]; then
       all_up=0
       last_problem="${endpoint}: no token=${anon}, wrong token=${wrong}, valid token=${good}"
