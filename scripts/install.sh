@@ -1027,24 +1027,32 @@ deploy_exit_status() {
   fi
 }
 
-# integrate_all - run each deployed component's integrate.sh
+# integrate_all <selected components...>
 # Records integration.status in each component's state file and returns
 # non-zero if any integration failed or degraded (drives exit codes 4/5).
 integrate_all() {
+  SOC_RUN_INTEGRATIONS=()
   if [[ "${OPT_NO_INTEGRATE}" == "1" ]]; then
     msg_info "skipping integration phase (--no-integrate)"
     return 0
   fi
-  local f
+  local comp_name f
   local failures=0
-  for f in "${COMPONENTS_DIR}"/*/integrate.sh; do
+  for comp_name in "$@"; do
+    f="${COMPONENTS_DIR}/${comp_name}/integrate.sh"
     [[ -x "${f}" ]] || continue
-    local comp_name
-    comp_name="$(basename "$(dirname "${f}")")"
     if ! is_completed "${comp_name}"; then
       msg_info "skipping integrate.sh for ${comp_name} (not deployed)"
       continue
     fi
+    # Discard the previous outcome before asking the script to record this run.
+    if ! state_update "${comp_name}" 'del(.integration)'; then
+      msg_error "${comp_name}: could not clear the previous integration outcome"
+      failures=$((failures + 1))
+      continue
+    fi
+    SOC_RUN_INTEGRATIONS+=("${comp_name}")
+
     local vmid owner_tag
     if ! vmid="$(state_get "${comp_name}" lxc.vmid)" ||
        ! owner_tag="$(state_get "${comp_name}" lxc.owner_tag)" ||
@@ -1056,13 +1064,6 @@ integrate_all() {
       failures=$((failures + 1))
       continue
     fi
-    # Discard the previous outcome before asking the script to record this run.
-    if ! state_update "${comp_name}" 'del(.integration)'; then
-      msg_error "${comp_name}: could not clear the previous integration outcome"
-      failures=$((failures + 1))
-      continue
-    fi
-
     msg_info "running ${comp_name}/integrate.sh"
     local script_failed=0 integration_status
     SOC_STATE_DIR="${SOC_STATE_DIR}" "${f}" || script_failed=1
@@ -1072,7 +1073,7 @@ integrate_all() {
         continue
         ;;
       0:)
-        if record_integration "${comp_name}" integrated "Integration script completed"; then
+        if record_integration "${comp_name}" skipped "Integration script recorded no wiring outcome"; then
           continue
         fi
         ;;
@@ -1220,14 +1221,16 @@ main() (
 
   # Integration phase
   local integrate_ok=1
-  integrate_all || integrate_ok=0
+  local -a SOC_RUN_INTEGRATIONS=()
+  integrate_all "${components_arr[@]}" || integrate_ok=0
   if (( integrate_ok == 0 )) && (( exit_status == 0 )); then
     exit_status=4
   fi
 
   # Emit results
   SOC_WARNINGS_JSON="$(warnings_json)" \
-    emit_final_json "${OPT_JSON_OUT}" "${OPT_INCLUDE_SECRETS_JSON}"
+    emit_final_json "${OPT_JSON_OUT}" "${OPT_INCLUDE_SECRETS_JSON}" \
+      "$(jq -nc '$ARGS.positional' --args "${SOC_RUN_INTEGRATIONS[@]}")"
   msg_ok "result JSON written to ${OPT_JSON_OUT}"
 
   emit_mcp_config "${OPT_MCP_CONFIG_OUT}"

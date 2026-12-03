@@ -273,13 +273,11 @@ mock_thehive() {
     esac
   }
   export -f pct
-  sed 's|/tmp/custom-thehive.py|${TMPDIR}/custom-thehive.py|' \
-    "${REPO_ROOT}/scripts/components/wazuh/integrate.sh" > "${BATS_TEST_TMPDIR}/integrate.sh"
 }
 
 @test "TheHive webhook script is private at push and cleaned up on success" {
   mock_thehive
-  run command bash "${BATS_TEST_TMPDIR}/integrate.sh"
+  run command bash "${REPO_ROOT}/scripts/components/wazuh/integrate.sh"
   assert_success
   local path mode
   { read -r path; read -r mode; } < "${CALLS}"
@@ -291,7 +289,7 @@ mock_thehive() {
 @test "TheHive webhook script is private at push and cleaned up on failure" {
   mock_thehive
   export DENY_PUSH=1
-  run command bash "${BATS_TEST_TMPDIR}/integrate.sh"
+  run command bash "${REPO_ROOT}/scripts/components/wazuh/integrate.sh"
   assert_failure
   local path mode
   { read -r path; read -r mode; } < "${CALLS}"

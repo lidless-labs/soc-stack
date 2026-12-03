@@ -43,9 +43,16 @@ fi
 ZEEK_LOG_SOURCE="/var/lib/lxc/${zeek_vmid}/rootfs/opt/zeek/logs"
 ZEEK_LOG_MOUNT="/opt/s3-dashboards/zeek-logs"
 
-# Check if mount point already configured on the dashboards LXC
-if pct config "${dash_vmid}" 2>/dev/null | grep -q "mp0:"; then
-  finish_integration integrated "Zeek log bind mount already configured"
+# Check the source and target before accepting an occupied mount slot.
+if ! config="$(pct config "${dash_vmid}" 2>/dev/null)"; then
+  finish_integration degraded "Could not read the dashboards mount configuration"
+fi
+mount="$(sed -n 's/^mp0:[[:space:]]*//p' <<< "${config}")"
+if [[ -n "${mount}" ]]; then
+  if [[ "${mount%%,*}" == "${ZEEK_LOG_SOURCE}" && ",${mount}," == *",mp=${ZEEK_LOG_MOUNT},"* ]]; then
+    finish_integration skipped "Zeek log bind mount already configured"
+  fi
+  finish_integration degraded "Dashboards mp0 does not match the Zeek log mount"
 fi
 
 # Confirm the source path exists on the host before trying to bind-mount.

@@ -7,5 +7,8 @@
 set -euo pipefail
 : "${SOC_STATE_DIR:?SOC_STATE_DIR must be set}"
 
+# shellcheck source=/dev/null
+source "${BASH_SOURCE[0]%/*}/../../lib/json-out.sh"
+[[ "$(state_get misp status)" == deployed ]] || exit 0
 printf '[misp-integrate] MISP is consumed by other components (suricata, mcp); no outbound wiring needed.\n'
-exit 0
+record_integration misp skipped "MISP has no outbound integration"

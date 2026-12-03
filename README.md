@@ -66,17 +66,17 @@ Use `--json-out`, `--mcp-config-out`, and `--navigator-out` to choose output pat
 ### Result JSON
 
 The result `components` array contains the saved deployment state. The
-`integrations` array lists the latest recorded outcome for each deployed
-component's integration, with `component`, `name`, `status`, and `reason`.
-The name defaults to the component ID. With `--no-integrate`, any recorded
-outcomes from earlier runs remain in the report.
+`integrations` array lists this run's wiring outcomes for selected components.
+Each entry has `component`, `name`, `status`, and `reason`. A component can
+record separate outcomes for several connections. With `--no-integrate`,
+the array is empty.
 
 | Integration status | Meaning |
 | --- | --- |
-| `integrated` | Integration completed or the connection was already configured. |
-| `skipped` | Integration did not apply, such as when dashboards run without a deployed Zeek sensor. |
+| `integrated` | The script successfully applied the wiring. |
+| `skipped` | No wiring was needed, such as when a peer is absent or the connection is already configured. |
 | `degraded` | The component is deployed, but the integration could not complete. |
-| `failed` | The integration script failed without a recorded outcome, or the installer could not verify container ownership. |
+| `failed` | A wiring command failed or the installer could not verify container ownership. |
 
 Each `errors` entry contains `component`, `phase` (`deployment` or
 `integration`), `status`, and `reason`. Integration errors also include

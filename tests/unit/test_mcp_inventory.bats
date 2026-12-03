@@ -255,7 +255,8 @@ make_mcp_fixture() {
   mkdir -p "${MCP_FIXTURE}/bin" "${MCP_FIXTURE}/scripts" "${MCP_FIXTURE}/units" "${MCP_FIXTURE}/credentials"
   local script
   for script in deploy.sh verify.sh integrate.sh servers.lib.sh; do
-    sed -e "s|/opt/soc-mcp|${MCP_FIXTURE}/install|g" \
+    sed -e 's|\${BASH_SOURCE\[0\]%/\*}/../../lib/json-out.sh|${REPO_ROOT}/scripts/lib/json-out.sh|' \
+        -e "s|/opt/soc-mcp|${MCP_FIXTURE}/install|g" \
         -e "s|/etc/apt|${MCP_FIXTURE}/apt|g" \
         -e "s|/usr/share/keyrings|${MCP_FIXTURE}/usr/share/keyrings|g" \
         -e "s|/etc/soc-mcp|${MCP_FIXTURE}/env|g" \

@@ -23,16 +23,15 @@ _navigator_component_deployed() {
   [[ "$(jq -r '.status // empty' "${f}")" == "deployed" ]]
 }
 
-# _navigator_integration_eligible <wired_by> <from> <to> <type>
-# An integration contributes coverage only when:
-#   1. from and to components are deployed
-#   2. wired_by's integration.status is exactly "integrated" (failed/missing skip)
-#   3. If wired_by records a matching .integrations[] entry, it must be status=configured
+# _navigator_integration_eligible <wired_by> <from> <to> <type> <name>
+# Both components must be deployed. Use the named outcome when available,
+# otherwise check the aggregate and matching record from earlier releases.
 _navigator_integration_eligible() {
   local wired_by="$1"
   local from="$2"
   local to="$3"
   local type="$4"
+  local name="$5"
   local f entry_status integ_status
 
   _navigator_component_deployed "${from}" || return 1
@@ -40,6 +39,14 @@ _navigator_integration_eligible() {
 
   f="${SOC_STATE_DIR}/state/${wired_by}.json"
   [[ -f "${f}" ]] || return 1
+
+  if jq -e '.integration | has("outcomes")' "${f}" >/dev/null; then
+    jq -e --arg name "${name}" '
+      .integration.outcomes[$name]
+      | .status == "integrated" or (.status == "skipped" and .already_configured == true)
+    ' "${f}" >/dev/null
+    return
+  fi
 
   integ_status="$(jq -r '.integration.status // empty' "${f}")"
   [[ "${integ_status}" == "integrated" ]] || return 1
@@ -116,7 +123,7 @@ _navigator_collect_sources() {
     to="$(jq -r --arg id "${integ_id}" '.integrations[$id].to' <<< "${coverage_json}")"
     type="$(jq -r --arg id "${integ_id}" '.integrations[$id].type' <<< "${coverage_json}")"
     wired_by="$(jq -r --arg id "${integ_id}" '.integrations[$id].wired_by' <<< "${coverage_json}")"
-    if _navigator_integration_eligible "${wired_by}" "${from}" "${to}" "${type}"; then
+    if _navigator_integration_eligible "${wired_by}" "${from}" "${to}" "${type}" "${integ_id}"; then
       display_i="$(jq -r --arg id "${integ_id}" '.integrations[$id].display_name // $id' <<< "${coverage_json}")"
       sources="$(jq --arg id "${integ_id}" --arg d "${display_i}" \
         '. + [{kind:"integration", id:$id, display_name:$d}]' <<< "${sources}")"

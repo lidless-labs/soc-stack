@@ -10,7 +10,6 @@ set -euo pipefail
 log() { printf '[wazuh-integrate] %s\n' "$*"; }
 
 WAZUH_STATE="${SOC_STATE_DIR}/state/wazuh.json"
-THEHIVE_STATE="${SOC_STATE_DIR}/state/thehive-cortex.json"
 
 if [[ ! -f "${WAZUH_STATE}" ]]; then
   log "wazuh state missing, skipping integration"
@@ -21,25 +20,24 @@ if [[ "${wazuh_status}" != "deployed" ]]; then
   log "wazuh status=${wazuh_status}, skipping"
   exit 0
 fi
-wazuh_vmid="$(jq -r '.lxc.vmid // empty' "${WAZUH_STATE}")"
-[[ -n "${wazuh_vmid}" ]] || { log "wazuh has no VMID, skipping"; exit 0; }
+# shellcheck source=/dev/null
+source "${BASH_SOURCE[0]%/*}/../../lib/json-out.sh"
 
-if [[ ! -f "${THEHIVE_STATE}" ]]; then
-  log "TheHive state missing, skipping Wazuh -> TheHive webhook"
+wazuh_vmid="$(state_get wazuh lxc.vmid)"
+if [[ -z "${wazuh_vmid}" ]]; then
+  record_integration wazuh degraded "Wazuh container ID is missing" wazuh-thehive-webhook
+  exit 1
+fi
+if [[ "$(state_get thehive-cortex status)" != deployed ]]; then
+  record_integration wazuh skipped "TheHive is not deployed" wazuh-thehive-webhook
   exit 0
 fi
-thehive_status="$(jq -r '.status // empty' "${THEHIVE_STATE}")"
-if [[ "${thehive_status}" != "deployed" ]]; then
-  log "TheHive status=${thehive_status}, skipping webhook wiring"
-  exit 0
+thehive_url="$(state_get thehive-cortex thehive.url)"
+thehive_key="$(state_get thehive-cortex thehive.api_key)"
+if [[ -z "${thehive_url}" || -z "${thehive_key}" ]]; then
+  record_integration wazuh degraded "TheHive connection settings are missing" wazuh-thehive-webhook
+  exit 1
 fi
-
-thehive_url="$(jq -r '.thehive.url // empty' "${THEHIVE_STATE}")"
-thehive_key="$(jq -r '.thehive.api_key // empty' "${THEHIVE_STATE}")"
-[[ -n "${thehive_url}" && -n "${thehive_key}" ]] || {
-  log "missing TheHive URL or API key, skipping"
-  exit 0
-}
 # Both values are interpolated into a heredoc and a sed expression below;
 # reject anything outside the charset our own deploys produce.
 if [[ ! "${thehive_url}" =~ ^https?://[A-Za-z0-9_.:-]+(/[A-Za-z0-9_./-]*)?$ ]]; then
@@ -127,4 +125,4 @@ if command -v jq >/dev/null 2>&1; then
 fi
 
 log "Wazuh -> TheHive webhook configured"
-exit 0
+record_integration wazuh integrated "TheHive webhook configured" wazuh-thehive-webhook

@@ -81,11 +81,24 @@ Exit 0 when the component is genuinely usable (services active, API answering), 
 
 ## integrate.sh (runs on the Proxmox host)
 
-Reads peer state files from `${SOC_STATE_DIR}/state/*.json` and wires the component to its peers. Rules:
+The installer runs integration scripts for selected, deployed components.
+Scripts can use saved state from any deployed peer. Source
+`scripts/lib/json-out.sh` and use
+`record_integration <component> <status> <reason> <name>` for each link.
+Use a stable name and a fixed reason that contains no credentials or command
+output.
 
-- Exit 0 silently when a peer is absent or not deployed; only wire what exists.
-- Be idempotent (grep for a marker before appending to configs, check for existing webhooks before creating).
-- A non-zero exit marks `integration.status: "failed"` in state and drives exit code 4/5 of the orchestrator.
+- Record `integrated` when the script successfully applies the wiring.
+- Record `skipped` when the link does not apply or is already configured.
+  Verify existing configuration before skipping a write on a rerun.
+- Record `degraded` when a deployed peer is missing required settings or
+  the link is unavailable. Record `failed` when a wiring command fails.
+
+Continue with independent links after a failure. Exit 0 when every link
+was integrated or skipped. Exit nonzero if any link failed or degraded.
+The installer records `failed` when a script exits nonzero without a failure
+outcome. It returns exit 4 when deployment succeeds and an integration fails
+or degrades. A mix of successful and failed deployments returns exit 5.
 
 ## destroy.sh (runs on the Proxmox host)
 
