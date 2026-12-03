@@ -572,6 +572,18 @@ resolve_template() {
   printf '%s\n' "${template}"
 }
 
+# Pull into a private sibling file so a failed transfer preserves the last copy.
+pull_deploy_output() {
+  local vmid="$1" remote="$2" dest="$3" tmp
+  tmp="$(mktemp "${dest}.XXXXXX")" || return 1
+  if pct pull "${vmid}" "${remote}" "${tmp}" --perms 0600 &&
+     mv -fT -- "${tmp}" "${dest}"; then
+    return 0
+  fi
+  rm -f -- "${tmp}"
+  return 1
+}
+
 # Record the guest before promoting its saved credential. Keep both recovery
 # files until the VMID and the matching root credential are in their final paths.
 record_component_lxc() {
@@ -669,10 +681,17 @@ create_component_lxc() {
 # deploy_in_guest <component> <vmid> <preset>
 deploy_in_guest() (
   local component="$1" vmid="$2" preset="$3"
+  if ! install -d -m 0700 -- "${SOC_STATE_DIR}/state" "${SOC_SECRETS_DIR}"; then
+    msg_error "${component}: could not secure host state and secrets directories"
+    return 1
+  fi
   lxc_start "${vmid}" || return 1
   msg_info "waiting for LXC ${vmid} network"
   lxc_wait_network "${vmid}" || return 1
-  pct exec "${vmid}" -- mkdir -p "${SOC_STATE_DIR}/state" "${SOC_SECRETS_DIR}" || return 1
+  if ! pct exec "${vmid}" -- install -d -m 0700 -- "${SOC_STATE_DIR}/state" "${SOC_SECRETS_DIR}"; then
+    msg_error "${component}: could not secure LXC state and secrets directories"
+    return 1
+  fi
 
   msg_info "running ${component}/deploy.sh inside LXC ${vmid}"
   local remote_deploy="/tmp/${component}-deploy.sh"
@@ -695,7 +714,7 @@ deploy_in_guest() (
   stage="$(mktemp -d "${SOC_STATE_DIR}/.deploy.XXXXXX")" || return 1
   trap 'rm -rf -- "${stage}"' EXIT
   pct exec "${vmid}" -- test -f "${remote_state}" || return 1
-  pct pull "${vmid}" "${remote_state}" "${stage}/state.json" || return 1
+  pull_deploy_output "${vmid}" "${remote_state}" "${stage}/state.json" || return 1
   jq -es 'length == 1 and (.[0] | type == "object")' "${stage}/state.json" >/dev/null || return 1
 
   local remote_secrets remote filename
@@ -710,7 +729,7 @@ deploy_in_guest() (
     # LXC root credentials belong solely to the host.
     [[ -n "${filename}" && "${filename}" != */* && "${filename}" != *-lxc-root.txt ]] || continue
     remote="${SOC_SECRETS_DIR}/${filename}"
-    pct pull "${vmid}" "${remote}" "${stage}/secrets/${filename}" || return 1
+    pull_deploy_output "${vmid}" "${remote}" "${stage}/secrets/${filename}" || return 1
   done <<< "${remote_secrets}"
 
   msg_info "verifying ${component}"
