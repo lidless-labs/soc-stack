@@ -88,7 +88,7 @@ pct() {
         esac
         shift
       done
-      printf 'hostname: %s\ntags: extra;%s\n' "${hostname}" "${tags}" > "${guest}"
+      printf 'hostname: %s\ntags: extra;%s\nmeta: ctime=1700000000\n' "${hostname}" "${tags}" > "${guest}"
       # Record whether a credential was already on disk at create time.
       for file in "${SOC_SECRETS_DIR}/.pending/"*.txt; do
         if [[ -s "${file}" ]]; then
@@ -158,6 +158,24 @@ assert_failed_install() {
   [[ "$(cat "${PCT_CALLS}")" == 'status 7000' ]]
   assert_failed_install
   [[ ! -e "${SOC_SECRETS_DIR}/example-lxc-root.txt" ]]
+}
+
+@test "CI install records both ownership tags and refuses to reuse the existing guest" {
+  local ci_tag=soc-stack-ci-gh-42-2-all owner_tag
+  run run_install --ci-run-tag "${ci_tag}"
+  assert_success
+  owner_tag="$(state_get example lxc.owner_tag)"
+  [[ "${owner_tag}" == soc-stack-* ]]
+  lxc_has_tag 7000 "${owner_tag}" s3-example
+  lxc_has_tag 7000 "${ci_tag}" s3-example
+  [[ "$(cat "${SOC_STATE_DIR}/vmids")" == "7000 1700000000 ${ci_tag}" ]]
+
+  : > "${PCT_CALLS}"
+  run run_install --force --ci-run-tag "${ci_tag}"
+  assert_failed_install
+  assert_output --partial 'CI run cannot reuse recorded LXC 7000'
+  [[ "$(cat "${PCT_CALLS}")" == 'status 7000' ]]
+  [[ "$(cat "${SOC_STATE_DIR}/vmids")" == "7000 1700000000 ${ci_tag}" ]]
 }
 
 @test "failed start preserves allocation and stops before guest exec" {

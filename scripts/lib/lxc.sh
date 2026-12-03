@@ -16,6 +16,12 @@ lxc_running() {
   [[ "${out}" == *"running"* ]]
 }
 
+# PVE generates meta.ctime when it creates a guest and exposes it read-only.
+ci_guest_ctime() {
+  sed -n 's/^meta:[[:space:]]*//p' <<< "$1" | tr ',' '\n' |
+    sed -n 's/^ctime=\([1-9][0-9]*\)$/\1/p'
+}
+
 # lxc_create <vmid> <hostname> <template> [extra pct args...]
 # Existing guests are handled by the caller after checking recorded ownership.
 lxc_create() {
@@ -33,7 +39,17 @@ lxc_create() {
     tags="${tags:+${tags};}${SOC_CI_TAG}"
   fi
   [[ -z "${tags}" ]] || set -- "$@" --tags "${tags}"
-  pct create "${vmid}" "${template}" --hostname "${hostname}" "$@"
+  pct create "${vmid}" "${template}" --hostname "${hostname}" "$@" || return
+
+  [[ -n "${SOC_CI_TAG:-}" ]] || return 0
+  local config ctime
+  config="$(pct config "${vmid}")" || return 1
+  ctime="$(ci_guest_ctime "${config}")" || return 1
+  if [[ ! "${ctime}" =~ ^[1-9][0-9]+$ ]]; then
+    printf 'Missing creation timestamp for CI LXC %s\n' "${vmid}" >&2
+    return 1
+  fi
+  printf '%s %s %s\n' "${vmid}" "${ctime}" "${SOC_CI_TAG}" >> "${SOC_CI_VMIDS}"
 }
 
 # lxc_has_tag <vmid> <tag> [hostname]

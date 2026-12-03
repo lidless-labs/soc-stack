@@ -36,9 +36,40 @@ sudo -E bash tools/setup-ci-runner.sh
 Effect:
 - Creates LXC `gh-runner-soc-stack` (VMID 119 by default; override with `RUNNER_VMID=N`)
 - Generates an SSH key inside the LXC and authorizes it for a new `gh-runner` user on the Proxmox host
-- Sudoers entry scoping `gh-runner` to `pct`, `qm`, `pvesm`, `pveam` only
+- Grants `gh-runner` sudo access to the installed, root-owned CI wrapper
 - Installs github-actions-runner inside the LXC and registers it with labels `[self-hosted, soc-stack, proxmox]`
-- Drops `/etc/cron.d/soc-stack-test-reaper` that destroys test LXCs (VMID 9000-9099) older than 90 minutes
+- Installs a reaper for LXCs with matching CI creation records and configurations older than 90 minutes
+
+### Trust boundary
+
+The runner is persistent, not ephemeral, and every job runs as the same `gh-runner` account. The CI wrapper therefore trusts the whole account, not a single job:
+
+- The wrapper allows one integration run at a time and records it as the active run.
+- Teardown only accepts the run key and target of that active run, so it cannot select an older or unrelated workspace.
+- The run key is not a secret. Any process running as `gh-runner` can tear down the active run's CI guests. The reaper and teardown never touch guests without a CI creation record.
+- Integration jobs start only from `workflow_dispatch`, which requires write access to the repository. Pull requests, including forks, never run on this runner.
+
+Per-job isolation needs a separate identity per run, such as ephemeral runners.
+
+## Update an existing runner
+
+Finish any active integration run before updating the root-maintained host checkout. To move an existing runner's public key into the root-controlled SSH authorization store, run on the test host as root:
+
+```bash
+bash tools/setup-ci-runner.sh --authorize-ssh
+```
+
+Use the runner's configured `RUNNER_VMID` if it differs from the default. The command validates the effective SSH configuration before reloading SSH. Check that the runner can still connect after the reload.
+
+Install or refresh the wrapper, sudoers policy, and reaper separately:
+
+```bash
+bash tools/setup-ci-runner.sh --upgrade-wrapper
+```
+
+Both update modes work without a registration token. The wrapper upgrade does not provision SSH or run commands in the runner LXC. Before dispatching CI, use Proxmox VE 9.3 or later for LXC creation metadata and check that the workflow commit matches HEAD in the root-maintained host checkout. The wrapper archives that commit for the run and teardown removes the checkout after cleanup succeeds.
+
+The host allows one active integration run at a time. Boot records the GitHub run ID, attempt, and target, and teardown requires a match. Successful teardown clears the active run so the next boot can start. If running the helpers locally, invoke both as the same user on the same machine from the same checkout.
 
 ## Verify the runner is online
 
@@ -53,9 +84,9 @@ Expect to see one runner named `soc-stack-<hostname>` with `status: "online"` an
 Tokens are one-shot. If you need to re-register (e.g., after wiping the LXC):
 
 ```bash
-# Inside the runner LXC:
+# Inside a newly bootstrapped runner LXC:
 cd /home/runner/actions-runner
-sudo -u runner ./svc.sh stop
+sudo systemctl stop soc-stack-runner.service
 sudo -u runner ./config.sh remove --token <removal-token-from-github-ui>
 # Then re-run setup-ci-runner.sh on the Proxmox host with a new registration token.
 ```
@@ -70,8 +101,10 @@ For a 32 GB host, this fits as long as no more than one test run is active. The 
 
 ## Manual reap
 
-If the cron misses something or you want to force-clean:
+Run the installed reaper as root to apply the same age and ownership checks as cron.
 
 ```bash
-ssh root@<proxmox-host> "pct list | awk 'NR>1 && \$1 >= 9000 && \$1 <= 9099 {print \$1}' | xargs -r -I{} bash -c 'pct stop {} 2>/dev/null; pct destroy {} 2>/dev/null'"
+/usr/local/bin/soc-stack-test-reaper.sh
 ```
+
+For a failed teardown, retry the teardown helper with the original run ID, attempt, and target. The host keeps the active run and its VMID ledger until cleanup succeeds.

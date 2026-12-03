@@ -1,29 +1,29 @@
 #!/usr/bin/env bash
-# tools/soc-stack-test-reaper.sh
-# Runs every 15 min on the Proxmox host via /etc/cron.d/soc-stack-test-reaper.
-# Destroys any LXC in VMID 9000-9099 older than 90 minutes.
-# Test-only - production LXCs (100-9000, 9100+) are untouched.
-
+# Runs every 15 minutes. Reap only CI-tagged LXCs with stale configurations.
 set -euo pipefail
 
+CI_ROOT=/var/lib/soc-stack-ci
 LOG=/var/log/soc-stack-test-reaper.log
 MAX_AGE_MIN=90
 
-log() { printf '[%s] %s\n' "$(date -u +%FT%TZ)" "$*" >> "${LOG}"; }
+# shellcheck source=tests/integration/destroy-test-env.sh
+source "${CI_ROOT}/destroy-test-env.sh"
+exec 9>"${CI_ROOT}/cleanup.lock"
+if flock -n -E 75 9; then
+  :
+else
+  lock_status=$?
+  # An active CI run holds the lock. The next cron tick can retry.
+  [[ "${lock_status}" -ne 75 ]] || exit 0
+  exit "${lock_status}"
+fi
 
-now=$(date +%s)
-threshold=$(( now - MAX_AGE_MIN * 60 ))
-
-pct list 2>/dev/null | awk 'NR>1' | while read -r vmid _ _; do
-  if (( vmid >= 9000 && vmid <= 9099 )); then
-    conf="/etc/pve/lxc/${vmid}.conf"
-    if [[ -f "${conf}" ]]; then
-      mtime=$(stat -c %Y "${conf}")
-      if (( mtime < threshold )); then
-        log "reaping LXC ${vmid} (mtime=${mtime}, threshold=${threshold})"
-        pct stop "${vmid}" 2>/dev/null || true
-        pct destroy "${vmid}" 2>/dev/null || true
-      fi
-    fi
-  fi
+now="$(date +%s)"
+threshold=$((now - MAX_AGE_MIN * 60))
+failed=0
+for work_dir in "${CI_ROOT}"/soc-stack-ci-*; do
+  [[ -d "${work_dir}" ]] || continue
+  marker="${work_dir##*/}"
+  cleanup_run "${work_dir}" "${marker}" "${threshold}" >> "${LOG}" || failed=1
 done
+exit "${failed}"
