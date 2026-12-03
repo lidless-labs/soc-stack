@@ -591,7 +591,8 @@ record_component_lxc() {
   local staged_root="${SOC_SECRETS_DIR}/.pending/${owner_tag}.txt"
   if ! state_update "${component}" --argjson vmid "${vmid}" --arg tag "${owner_tag}" \
        --arg host "s3-${component}" --arg preset "${preset}" \
-       '{status: "failed", lxc: {vmid: $vmid, owner_tag: $tag, hostname: $host}, preset: $preset}'; then
+       '{status: "failed", lxc: {vmid: $vmid, owner_tag: $tag, hostname: $host,
+         root_password_pending: true}, preset: $preset}'; then
     msg_error "${component}: could not record newly created LXC ${vmid}"
     return 1
   fi
@@ -647,23 +648,29 @@ create_component_lxc() {
   done <<< "${spec_lines}"
 
   if [[ "${OPT_DRY_RUN}" == "1" ]]; then
-    msg_info "[dry-run] would: pct create ${vmid} ${cached_template} --hostname s3-${component} ${pct_args[*]} --password ***"
+    msg_info "[dry-run] would: pct create ${vmid} ${cached_template} --hostname s3-${component} ${pct_args[*]}"
     return 0
   fi
 
-  local rootpw uuid owner_tag
-  if ! rootpw="$(gen_password 24)" || [[ "${#rootpw}" != 24 ]]; then
-    msg_error "${component}: could not generate LXC root password"
-    return 1
-  fi
+  local uuid owner_tag
   read -r uuid < /proc/sys/kernel/random/uuid || return 1
   owner_tag="soc-stack-${uuid}"
 
+  # Save the credential before creation, even if setup is interrupted later.
+  (
+    set +x
+    local rootpw
+    if ! rootpw="$(gen_password 24)" || [[ "${#rootpw}" != 24 ]]; then
+      msg_error "${component}: could not generate LXC root password"
+      return 1
+    fi
+    if ! SOC_SECRETS_DIR="${SOC_SECRETS_DIR}/.pending" store_secret "${owner_tag}" "${rootpw}"; then
+      msg_error "${component}: could not save LXC root credential"
+      return 1
+    fi
+  ) || return 1
+
   # Write an intent with the exact tag and VMID before creating the guest.
-  if ! SOC_SECRETS_DIR="${SOC_SECRETS_DIR}/.pending" store_secret "${owner_tag}" "${rootpw}"; then
-    msg_error "${component}: could not save LXC root credential"
-    return 1
-  fi
   if ! state_update ".${component}-lxc-intent" --argjson vmid "${vmid}" --arg tag "${owner_tag}" \
        '{vmid: $vmid, owner_tag: $tag}'; then
     rm -f -- "${SOC_SECRETS_DIR}/.pending/${owner_tag}.txt"
@@ -672,8 +679,7 @@ create_component_lxc() {
 
   msg_info "creating LXC ${vmid} for ${component}"
   SOC_LXC_OWNER_TAG="${owner_tag}" SOC_CI_TAG="${OPT_CI_TAG:-}" \
-    lxc_create "${vmid}" "s3-${component}" "${cached_template}" "${pct_args[@]}" \
-      --password "${rootpw}" || return 1
+    lxc_create "${vmid}" "s3-${component}" "${cached_template}" "${pct_args[@]}" || return 1
 
   record_component_lxc "${component}" "${vmid}" "${owner_tag}" "${preset}"
 }
@@ -688,6 +694,24 @@ deploy_in_guest() (
   lxc_start "${vmid}" || return 1
   msg_info "waiting for LXC ${vmid} network"
   lxc_wait_network "${vmid}" || return 1
+  # Only unset this flag after chpasswd succeeds. Retrying uses the same
+  # credential, and an ordinary force redeploy leaves the guest password alone.
+  local password_pending
+  password_pending="$(state_get "${component}" lxc.root_password_pending)" || return 1
+  if [[ "${password_pending}" == true ]]; then
+    if ! (
+      set +x
+      local rootpw
+      rootpw="$(get_secret "${component}-lxc-root")" || return 1
+      [[ -n "${rootpw}" ]] || return 1
+      builtin printf 'root:%s\n' "${rootpw}" | pct exec "${vmid}" -- chpasswd >/dev/null 2>&1
+    ); then
+      msg_error "${component}: could not set root password for LXC ${vmid}"
+      return 1
+    fi
+    state_update "${component}" 'del(.lxc.root_password_pending)' || return 1
+  fi
+
   if ! pct exec "${vmid}" -- install -d -m 0700 -- "${SOC_STATE_DIR}/state" "${SOC_SECRETS_DIR}"; then
     msg_error "${component}: could not secure LXC state and secrets directories"
     return 1
@@ -936,13 +960,25 @@ main() (
   else
     # Hold the lock through deployment, integration, and result publication.
     # The main subshell closes the descriptor on every exit path.
-    local lock_fd lock_status
+    local lock_fd lock_status lock_umask lock_file="${SOC_STATE_DIR}/.install.lock"
     if ! command -v flock >/dev/null ||
-       ! mkdir -p "${SOC_STATE_DIR}" ||
-       ! exec {lock_fd}>>"${SOC_STATE_DIR}/.install.lock"; then
-      msg_error "cannot open installer lock in ${SOC_STATE_DIR}"
+       ! (umask 0077; mkdir -p -- "${SOC_STATE_DIR}") ||
+       [[ ! -O "${SOC_STATE_DIR}" ]] ||
+       ! chmod 700 -- "${SOC_STATE_DIR}"; then
+      msg_error "cannot secure installer lock directory ${SOC_STATE_DIR}"
       return 1
     fi
+    if [[ -L "${lock_file}" || ( -e "${lock_file}" && ( ! -f "${lock_file}" || ! -O "${lock_file}" ) ) ]]; then
+      msg_error "installer lock must be a regular file owned by the installer user"
+      return 1
+    fi
+    lock_umask="$(umask)"
+    umask 0077
+    if ! exec {lock_fd}>>"${lock_file}" || ! chmod 600 -- "${lock_file}"; then
+      msg_error "cannot open private installer lock in ${SOC_STATE_DIR}"
+      return 1
+    fi
+    umask "${lock_umask}"
     flock -n -E 6 "${lock_fd}" || {
       lock_status="$?"
       if [[ "${lock_status}" == 6 ]]; then

@@ -144,7 +144,7 @@ emit_final_json() {
       local component_name
       component_name="$(basename "${f}" .json)"
       local obj
-      obj="$(jq --arg name "${component_name}" '{name: $name} + del(.lxc.owner_tag)' "${f}")"
+      obj="$(jq --arg name "${component_name}" '{name: $name} + del(.lxc.owner_tag, .lxc.root_password_pending)' "${f}")"
       if [[ "${include_secrets}" != "1" ]]; then
         local secret_files
         secret_files="$(component_secret_files_json "${component_name}")"

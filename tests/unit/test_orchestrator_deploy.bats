@@ -11,7 +11,10 @@ setup() {
   source_libs
 
   # Use the real orchestration, state, and LXC helpers with no host access.
-  source_libs() { :; }
+  source_libs() {
+    export SOC_STATE_DIR="${OPT_STATE_DIR}"
+    export SOC_SECRETS_DIR="${SOC_STATE_DIR}/secrets"
+  }
   check_root() { :; }
   check_proxmox_version() { :; }
   bootstrap_deps() { :; }
@@ -49,6 +52,16 @@ pct() {
   local guest="${BATS_TEST_TMPDIR}/guests/${2:-}"
   # Record action and VMID without capturing the password argument.
   printf '%s %s\n' "$1" "${2:-}" >> "${PCT_CALLS}"
+  local credential file arg
+  for file in "${SOC_SECRETS_DIR}/.pending/"*.txt "${SOC_SECRETS_DIR}/example-lxc-root.txt"; do
+    [[ -s "${file}" ]] || continue
+    credential="$(cat "${file}")"
+    for arg in "$@"; do
+      if [[ "${arg}" == *"${credential}"* ]]; then
+        touch "${BATS_TEST_TMPDIR}/credential-in-pct-argv"
+      fi
+    done
+  done
   case "$1" in
     list)
       echo VMID
@@ -67,20 +80,18 @@ pct() {
     create)
       [[ "${FAIL_STEP}" != create && ! -f "${guest}" ]] || return 1
       shift 3
-      local tags="" hostname="" supplied_password=""
+      local tags="" hostname=""
       while (( $# )); do
         case "$1" in
           --tags) [[ -z "${tags}" ]] || return 1; tags="$2" ;;
           --hostname) hostname="$2" ;;
-          --password) supplied_password="$2" ;;
         esac
         shift
       done
       printf 'hostname: %s\ntags: extra;%s\n' "${hostname}" "${tags}" > "${guest}"
-      # Record whether the same credential was already on disk at create time.
-      local file
-      for file in "${SOC_SECRETS_DIR}/.pending/"*.txt "${SOC_SECRETS_DIR}/example-lxc-root.txt"; do
-        if [[ -s "${file}" && "$(cat "${file}")" == "${supplied_password}" ]]; then
+      # Record whether a credential was already on disk at create time.
+      for file in "${SOC_SECRETS_DIR}/.pending/"*.txt; do
+        if [[ -s "${file}" ]]; then
           touch "${BATS_TEST_TMPDIR}/credential-before-create"
         fi
       done
@@ -95,8 +106,15 @@ pct() {
       ;;
     exec)
       case "$4" in
-        mkdir) [[ "${FAIL_STEP}" != mkdir ]] ;;
+        install) [[ "${FAIL_STEP}" != mkdir ]] ;;
         ping) [[ "${FAIL_STEP}" != ping ]] ;;
+        chpasswd)
+          printf '%s\n' "$2" >> "${BATS_TEST_TMPDIR}/chpasswd-calls"
+          local input
+          IFS= read -r input || return 1
+          [[ "${input}" == "root:$(get_secret example-lxc-root)" && "${input}" != root: ]] || return 1
+          [[ "${FAIL_STEP}" != chpasswd ]]
+          ;;
         env) [[ "${FAIL_STEP}" != deploy ]] ;;
         test) [[ "${FAIL_STEP}" != missing-state ]] ;;
         bash)
@@ -405,4 +423,60 @@ assert_failed_install() {
   run integrate_all
   assert_failure
   [[ ! -e "${BATS_TEST_TMPDIR}/integrated" ]]
+}
+
+@test "daybreak: root password goes to chpasswd stdin and never to pct argv or logs" {
+  run run_install
+  assert_success
+  [[ ! -e "${BATS_TEST_TMPDIR}/credential-in-pct-argv" ]]
+  [[ "$(cat "${BATS_TEST_TMPDIR}/chpasswd-calls")" == 7000 ]]
+  local root_password
+  root_password="$(get_secret example-lxc-root)"
+  [[ "${output}" != *"${root_password}"* ]]
+  [[ "$(cat "${SOC_LOG_FILE}")" != *"${root_password}"* ]]
+  run run_install --dry-run --force
+  assert_success
+  [[ "${output}" != *"${root_password}"* ]]
+}
+
+@test "daybreak: failed chpasswd stops deployment and retries against the same guest" {
+  FAIL_STEP=chpasswd
+  run run_install
+  assert_failed_install
+  assert_output --partial 'could not set root password for LXC 7000'
+  [[ "$(cat "${BATS_TEST_TMPDIR}/chpasswd-calls")" == 7000 ]]
+  [[ "$(state_get example lxc.root_password_pending)" == true ]]
+  jq -e '.components[0].lxc | has("root_password_pending") | not' "${BATS_TEST_TMPDIR}/result.json"
+  [[ "$(grep -c '^push ' "${PCT_CALLS}")" == 0 ]]
+
+  FAIL_STEP=""
+  run run_install
+  assert_success
+  [[ "$(grep -c '^create ' "${PCT_CALLS}")" == 1 ]]
+  [[ "$(cat "${BATS_TEST_TMPDIR}/chpasswd-calls")" == $'7000\n7000' ]]
+
+  run run_install --force
+  assert_success
+  [[ "$(cat "${BATS_TEST_TMPDIR}/chpasswd-calls")" == $'7000\n7000' ]]
+}
+
+@test "daybreak: new installer lock is private under umask 0002" {
+  umask 0002
+  local state_dir="${BATS_TEST_TMPDIR}/fresh"
+  run run_install --state-dir "${state_dir}"
+  assert_success
+  [[ "$(stat -c '%a' "${state_dir}/.install.lock")" == 600 ]]
+  [[ "$(stat -c '%a' "${state_dir}")" == 700 ]]
+}
+
+@test "daybreak: existing installer lock is hardened without replacing its inode" {
+  umask 0002
+  local lock="${SOC_STATE_DIR}/.install.lock" inode
+  touch "${lock}"
+  chmod 664 "${lock}"
+  inode="$(stat -c '%i' "${lock}")"
+  run run_install
+  assert_success
+  [[ "$(stat -c '%a' "${lock}")" == 600 ]]
+  [[ "$(stat -c '%i' "${lock}")" == "${inode}" ]]
 }

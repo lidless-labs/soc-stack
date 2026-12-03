@@ -103,9 +103,10 @@ setup() {
   pct() {
     case "$1" in
       exec)
-        if [[ "$4 $5" == 'bash -c' ]]; then
-          printf '%s\n' 'wazuh-fixture.txt'
-        fi
+        case "$4 ${5:-}" in
+          'bash -c') printf '%s\n' 'wazuh-fixture.txt' ;;
+          'chpasswd ') IFS= read -r _ ;;
+        esac
         ;;
       pull)
         printf '%s %s %s %s\n' "${3##*/}" "$(stat -c %a "${SOC_STATE_DIR}/state")" \
