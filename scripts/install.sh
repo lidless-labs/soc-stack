@@ -28,6 +28,7 @@ OPT_STORAGE=""
 OPT_IP_MODE="dhcp"
 # shellcheck disable=SC2034
 OPT_IP_RANGE=""
+OPT_GATEWAY=""
 # shellcheck disable=SC2034
 OPT_VLAN=""
 # shellcheck disable=SC2034
@@ -73,8 +74,9 @@ Flags:
   --bridge NAME         Proxmox bridge (default: vmbr0)
   --storage NAME        Storage pool (default: first active pool supporting rootdir)
   --ip-mode MODE        dhcp|static (default: dhcp)
-  --ip-range CIDR       Required if --ip-mode=static
-  --vlan TAG            Optional VLAN tag
+  --ip-range CIDR       First IPv4 address and prefix, required for static mode
+  --gateway ADDRESS     IPv4 gateway, required for static mode
+  --vlan TAG            Optional VLAN tag (1-4094)
   --vmid-start N        First VMID to allocate (default: next free)
   --manifest PATH       JSON manifest (alternative to flags)
   --state-dir PATH      State directory (default: /var/lib/soc-stack)
@@ -95,6 +97,8 @@ Flags:
                          Health report file (default: <state-dir>/health-report.json)
   --version             Print version and exit
 
+Value flags accept both --flag value and --flag=value.
+
 Exit codes:
   6  Another installer holds the lock for the selected state directory.
 EOF
@@ -102,52 +106,63 @@ EOF
 
 # shellcheck disable=SC2034
 parse_args() {
-  local flag
+  local flag value
   while [[ $# -gt 0 ]]; do
-    case "$1" in
-      --components|--preset|--bridge|--storage|--ip-mode|--ip-range|--vlan|--vmid-start|--manifest|--state-dir|--json-out|--mcp-config-out|--navigator-out|--log-file|--mcp-bind-host|--health-report-out|--ci-run-tag)
-        flag="$1"
-        if [[ $# -lt 2 || "$2" == --* ]]; then
-          printf 'missing value for %s\n' "${flag}" >&2
-          usage >&2
-          return 1
+    flag="${1%%=*}"
+    case "${flag}" in
+      --components|--preset|--bridge|--storage|--ip-mode|--ip-range|--gateway|--vlan|--vmid-start|--manifest|--state-dir|--json-out|--mcp-config-out|--navigator-out|--log-file|--mcp-bind-host|--health-report-out|--ci-run-tag)
+        if [[ "$1" == *=* ]]; then
+          value="${1#*=}"
+          shift
+        else
+          if [[ $# -lt 2 || "$2" == --* ]]; then
+            printf 'missing value for %s\n' "${flag}" >&2
+            usage >&2
+            return 1
+          fi
+          value="$2"
+          shift 2
         fi
         case "${flag}" in
-          --components)     OPT_COMPONENTS="$2"; OPT_COMPONENTS_SET="1" ;;
-          --preset)         OPT_PRESET="$2" ;;
-          --bridge)         OPT_BRIDGE="$2" ;;
+          --components)     OPT_COMPONENTS="${value}"; OPT_COMPONENTS_SET="1" ;;
+          --preset)         OPT_PRESET="${value}" ;;
+          --bridge)         OPT_BRIDGE="${value}" ;;
           --storage)
-            if [[ -z "$2" ]]; then
+            if [[ -z "${value}" ]]; then
               validation_error "--storage requires a Proxmox storage ID"
               return 1
             fi
-            OPT_STORAGE="$2"
+            OPT_STORAGE="${value}"
             ;;
-          --ip-mode)        OPT_IP_MODE="$2" ;;
-          --ip-range)       OPT_IP_RANGE="$2" ;;
-          --vlan)           OPT_VLAN="$2" ;;
-          --vmid-start)     OPT_VMID_START="$2" ;;
-          --ci-run-tag)         OPT_CI_TAG="$2" ;;
-          --manifest)       OPT_MANIFEST="$2" ;;
-          --state-dir)      OPT_STATE_DIR="$2" ;;
-          --json-out)       OPT_JSON_OUT="$2" ;;
-          --mcp-config-out) OPT_MCP_CONFIG_OUT="$2" ;;
-          --navigator-out)  OPT_NAVIGATOR_OUT="$2" ;;
-          --log-file)       OPT_LOG_FILE="$2" ;;
-          --mcp-bind-host)  OPT_MCP_BIND_HOST="$2" ;;
-          --health-report-out) OPT_HEALTH_REPORT_OUT="$2" ;;
+          --ip-mode)        OPT_IP_MODE="${value}" ;;
+          --ip-range)       OPT_IP_RANGE="${value}" ;;
+          --gateway)        OPT_GATEWAY="${value}" ;;
+          --vlan)           OPT_VLAN="${value}" ;;
+          --vmid-start)     OPT_VMID_START="${value}" ;;
+          --ci-run-tag)         OPT_CI_TAG="${value}" ;;
+          --manifest)       OPT_MANIFEST="${value}" ;;
+          --state-dir)      OPT_STATE_DIR="${value}" ;;
+          --json-out)       OPT_JSON_OUT="${value}" ;;
+          --mcp-config-out) OPT_MCP_CONFIG_OUT="${value}" ;;
+          --navigator-out)  OPT_NAVIGATOR_OUT="${value}" ;;
+          --log-file)       OPT_LOG_FILE="${value}" ;;
+          --mcp-bind-host)  OPT_MCP_BIND_HOST="${value}" ;;
+          --health-report-out) OPT_HEALTH_REPORT_OUT="${value}" ;;
         esac
-        shift 2
         ;;
-      --dry-run)           OPT_DRY_RUN="1"; shift ;;
-      --force)             OPT_FORCE="1"; shift ;;
-      --no-integrate)      OPT_NO_INTEGRATE="1"; shift ;;
-      --non-interactive)   OPT_NON_INTERACTIVE="1"; shift ;;
-      --include-secrets-json) OPT_INCLUDE_SECRETS_JSON="1"; shift ;;
-      --health-report)     OPT_HEALTH_REPORT="1"; shift ;;
-      --version)           printf 'soc-stack v%s\n' "${SOC_STACK_VERSION}"; OPT_EARLY_EXIT=1; return 0 ;;
-      --help|-h)           usage; OPT_EARLY_EXIT=1; return 0 ;;
-      *) printf 'unknown flag: %s\n' "$1" >&2; usage >&2; return 1 ;;
+      *)
+        case "$1" in
+          --dry-run)           OPT_DRY_RUN="1"; shift ;;
+          --force)             OPT_FORCE="1"; shift ;;
+          --no-integrate)      OPT_NO_INTEGRATE="1"; shift ;;
+          --non-interactive)   OPT_NON_INTERACTIVE="1"; shift ;;
+          --include-secrets-json) OPT_INCLUDE_SECRETS_JSON="1"; shift ;;
+          --health-report)     OPT_HEALTH_REPORT="1"; shift ;;
+          --version)           printf 'soc-stack v%s\n' "${SOC_STACK_VERSION}"; OPT_EARLY_EXIT=1; return 0 ;;
+          --help|-h)           usage; OPT_EARLY_EXIT=1; return 0 ;;
+          *) printf 'unknown flag: %s\n' "$1" >&2; usage >&2; return 1 ;;
+        esac
+        ;;
     esac
   done
 
@@ -159,6 +174,15 @@ parse_args() {
 
 validation_error() {
   printf '%s\n' "$*" >&2
+}
+
+validate_vlan_tag() {
+  local tag="$1"
+  [[ -z "${tag}" ]] && return 0
+  if [[ ! "${tag}" =~ ^[0-9]{1,4}$ ]] || (( 10#${tag} < 1 || 10#${tag} > 4094 )); then
+    validation_error "invalid vlan tag: ${tag}"
+    return 1
+  fi
 }
 
 validate_options() {
@@ -176,27 +200,23 @@ validate_options() {
     *) validation_error "invalid ip mode: ${OPT_IP_MODE}"; return 1 ;;
   esac
 
-  if [[ "${OPT_IP_MODE}" == "static" ]]; then
-    if [[ -z "${OPT_IP_RANGE}" ]]; then
-      validation_error "--ip-range is required when --ip-mode=static"
-      return 1
-    fi
-    if [[ ! "${OPT_IP_RANGE}" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$ ]]; then
-      validation_error "invalid ip range: ${OPT_IP_RANGE}"
-      return 1
+  if [[ -z "${OPT_MANIFEST}" ]]; then
+    validate_vlan_tag "${OPT_VLAN}" || return 1
+    if [[ "${OPT_IP_MODE}" == "static" ]]; then
+      if [[ -z "${OPT_IP_RANGE}" ]]; then
+        validation_error "--ip-range is required when --ip-mode=static"
+        return 1
+      fi
+      if [[ ! "${OPT_IP_RANGE}" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$ ]]; then
+        validation_error "invalid ip range: ${OPT_IP_RANGE}"
+        return 1
+      fi
     fi
   fi
 
   if [[ ! "${OPT_VMID_START}" =~ ^[0-9]+$ ]]; then
     validation_error "invalid vmid start: ${OPT_VMID_START}"
     return 1
-  fi
-
-  if [[ -n "${OPT_VLAN}" ]]; then
-    if [[ ! "${OPT_VLAN}" =~ ^[0-9]+$ ]] || (( OPT_VLAN < 1 || OPT_VLAN > 4094 )); then
-      validation_error "invalid vlan tag: ${OPT_VLAN}"
-      return 1
-    fi
   fi
 
   if [[ -z "${OPT_MCP_BIND_HOST}" || ! "${OPT_MCP_BIND_HOST}" =~ ^[A-Za-z0-9_.:-]+$ ]]; then
@@ -287,7 +307,7 @@ source_libs() {
   source "${LIB_DIR}/health.sh"
 }
 
-# Known components in canonical order
+# Known components in static IP offset order. Append new entries to preserve offsets.
 COMPONENTS_KNOWN=("wazuh" "thehive-cortex" "misp" "zeek-suricata" "dashboards" "mcp")
 
 # expand_components <csv-or-all>
@@ -336,12 +356,13 @@ validate_components_json() {
 
 validate_manifest_values() {
   local manifest="$1"
-  local preset ip_mode vmid_start ip_range vlan
+  local preset ip_mode vmid_start ip_range gateway vlan
   preset="$(jq -r '.preset // empty' <<< "${manifest}")"
   ip_mode="$(jq -r '.network.ip_mode // empty' <<< "${manifest}")"
   vmid_start="$(jq -r '.vmid_start // 0' <<< "${manifest}")"
   ip_range="$(jq -r '.network.ip_range // empty' <<< "${manifest}")"
-  vlan="$(jq -r '.network.vlan // empty' <<< "${manifest}")"
+  gateway="$(jq -r '.network.gateway // empty' <<< "${manifest}")"
+  vlan="$(jq -r '.network.vlan | if . == null then "" else . end' <<< "${manifest}")"
 
   case "${preset}" in
     minimal|standard|production) ;;
@@ -351,20 +372,23 @@ validate_manifest_values() {
     dhcp|static) ;;
     *) printf 'invalid ip mode: %s\n' "${ip_mode}" >&2; return 1 ;;
   esac
-  if [[ "${ip_mode}" == "static" && -z "${ip_range}" ]]; then
-    printf 'manifest network.ip_range is required when network.ip_mode=static\n' >&2
-    return 1
+  if [[ "${ip_mode}" == "static" ]]; then
+    if [[ -z "${ip_range}" ]]; then
+      printf 'manifest network.ip_range is required when network.ip_mode=static\n' >&2
+      return 1
+    fi
+    if [[ -z "${gateway}" ]]; then
+      printf 'static mode requires --gateway or manifest network.gateway\n' >&2
+      return 1
+    fi
+    # Reserve every registry offset, even when deploying a subset.
+    allocate_ip "${ip_range}" "$((${#COMPONENTS_KNOWN[@]} - 1))" "${gateway}" >/dev/null || return 1
   fi
   if [[ ! "${vmid_start}" =~ ^[0-9]+$ ]]; then
     printf 'invalid vmid_start: %s\n' "${vmid_start}" >&2
     return 1
   fi
-  if [[ -n "${vlan}" ]]; then
-    if [[ ! "${vlan}" =~ ^[0-9]+$ ]] || (( vlan < 1 || vlan > 4094 )); then
-      printf 'invalid vlan tag: %s\n' "${vlan}" >&2
-      return 1
-    fi
-  fi
+  validate_vlan_tag "${vlan}"
 }
 
 # build_manifest
@@ -410,6 +434,9 @@ build_manifest() {
     if [[ -n "${OPT_IP_RANGE}" ]]; then
       manifest="$(jq --arg v "${OPT_IP_RANGE}" '.network.ip_range = $v' <<< "${manifest}")"
     fi
+    if [[ -n "${OPT_GATEWAY}" ]]; then
+      manifest="$(jq --arg v "${OPT_GATEWAY}" '.network.gateway = $v' <<< "${manifest}")"
+    fi
     if [[ -n "${OPT_VLAN}" ]]; then
       manifest="$(jq --arg v "${OPT_VLAN}" '.network.vlan = $v' <<< "${manifest}")"
     fi
@@ -437,6 +464,7 @@ build_manifest() {
       --arg storage "${OPT_STORAGE}" \
       --arg ip_mode "${OPT_IP_MODE}" \
       --arg ip_range "${OPT_IP_RANGE}" \
+      --arg gateway "${OPT_GATEWAY}" \
       --arg vlan "${OPT_VLAN}" \
       --argjson vmid_start "${OPT_VMID_START}" \
       '{
@@ -450,7 +478,7 @@ build_manifest() {
           vlan: (if $vlan == "" then null else $vlan end)
         },
         vmid_start: $vmid_start
-      }')"
+      } | if $gateway == "" then . else .network.gateway = $gateway end')"
   fi
 
   validate_components_json "${manifest}" || return 1
@@ -616,6 +644,85 @@ record_component_lxc() {
   rm -f -- "${staged_root}"
 }
 
+# Check configured addresses before any new guest can be created. Include
+# unselected and partially deployed components since they may still own an IP.
+check_static_address_conflicts() {
+  local manifest="$1" bridge="$2"
+  shift 2
+  local -n offsets="$1"
+  shift
+  local ip_mode ip_range vlan
+  ip_mode="$(jq -r '.network.ip_mode' <<< "${manifest}")" || return 1
+  [[ "${ip_mode}" == "static" ]] || return 0
+  ip_range="$(jq -r '.network.ip_range' <<< "${manifest}")" || return 1
+  vlan="$(jq -r '.network.vlan // empty' <<< "${manifest}")" || return 1
+  if [[ -n "${vlan}" ]]; then vlan="$((10#${vlan}))"; fi
+
+  local -A existing=() address_owner=()
+  local component vmid config containers net0 option guest_bridge guest_vlan address
+  local -a net_options
+  for component in "${COMPONENTS_KNOWN[@]}"; do
+    address="$(state_get "${component}" lxc.ip)" || return 1
+    vmid="$(state_get "${component}" lxc.vmid)" || return 1
+    if [[ -e "$(state_file ".${component}-lxc-intent")" ]]; then
+      vmid="$(state_get ".${component}-lxc-intent" vmid)" || return 1
+    fi
+
+    if [[ -n "${vmid}" ]]; then
+      if [[ ! "${vmid}" =~ ^[1-9][0-9]*$ ]]; then
+        msg_error "${component}: invalid recorded LXC ID"
+        return 1
+      fi
+      if ! config="$(pct config "${vmid}" 2>/dev/null)"; then
+        if [[ ! -v containers ]]; then containers="$(pct list)" || return 1; fi
+        if awk -v vmid="${vmid}" '$1 == vmid { found = 1 } END { exit !found }' <<< "${containers}"; then
+          msg_error "${component}: cannot check the network configuration of recorded LXC ${vmid}"
+          return 1
+        fi
+        continue
+      fi
+      existing["${component}"]=1
+
+      net0="$(awk '/^net0: / { sub(/^net0: /, ""); print; exit }' <<< "${config}")"
+      if [[ -n "${net0}" ]]; then
+        guest_bridge="" guest_vlan=""
+        IFS=, read -r -a net_options <<< "${net0}"
+        for option in "${net_options[@]}"; do
+          case "${option}" in
+            bridge=*) guest_bridge="${option#bridge=}" ;;
+            tag=*) guest_vlan="${option#tag=}" ;;
+            ip=*)
+              # DHCP leases have no fixed address in the config. Use the
+              # recorded address in that case.
+              if [[ "${option}" != ip=dhcp ]]; then address="${option#ip=}"; fi
+              ;;
+          esac
+        done
+        [[ "${guest_bridge}" == "${bridge}" && "${guest_vlan}" == "${vlan}" ]] || continue
+      fi
+    fi
+    address="${address%/*}"
+    if [[ -n "${address}" ]]; then address_owner["${address}"]="${component}"; fi
+  done
+
+  local owner
+  for component in "$@"; do
+    # Existing and skipped guests retain their network configuration.
+    [[ -z "${existing[${component}]:-}" ]] || continue
+    if [[ "${OPT_FORCE}" != "1" && ! -e "$(state_file ".${component}-lxc-intent")" ]] &&
+       is_completed "${component}"; then
+      continue
+    fi
+    address="$(allocate_ip "${ip_range}" "${offsets[${component}]}")" || return 1
+    address="${address%/*}"
+    owner="${address_owner[${address}]:-}"
+    if [[ -n "${owner}" && "${owner}" != "${component}" ]]; then
+      msg_error "${component}: static address ${address} is already held by ${owner}; choose a non-overlapping static range"
+      return 1
+    fi
+  done
+}
+
 # create_component_lxc <component> <vmid> <manifest> <index> <preset> <template cache variable>
 create_component_lxc() {
   local component="$1" vmid="$2" manifest="$3" index="$4" preset="$5"
@@ -637,15 +744,22 @@ create_component_lxc() {
   case "${ip_mode}" in
     dhcp) net_config+=",ip=dhcp" ;;
     static)
-      local ip_range ip
+      local ip_range ip gateway
       ip_range="$(jq -r '.network.ip_range' <<< "${manifest}")" || return 1
+      gateway="$(jq -r '.network.gateway' <<< "${manifest}")" || return 1
       if ! ip="$(allocate_ip "${ip_range}" "${index}")"; then
         msg_error "${component}: static IP allocation failed for ${ip_range} index ${index}"
         return 1
       fi
-      net_config+=",ip=${ip}"
+      net_config+=",ip=${ip},gw=${gateway}"
       ;;
   esac
+
+  local vlan
+  vlan="$(jq -r '.network.vlan // empty' <<< "${manifest}")" || return 1
+  if [[ -n "${vlan}" ]]; then
+    net_config+=",tag=$((10#${vlan}))"
+  fi
 
   local spec_lines
   spec_lines="$(SOC_PRESET="${preset}" SOC_NETWORK_CONFIG="${net_config}" SOC_STORAGE="${storage}" \
@@ -1053,15 +1167,21 @@ main() (
     [[ -n "${line}" ]] && components_arr+=("${line}")
   done < <(jq -r '.components[]' <<< "${manifest}")
 
+  local component template
+  local component_index
+  local -A component_offsets=()
+  for component_index in "${!COMPONENTS_KNOWN[@]}"; do
+    component_offsets["${COMPONENTS_KNOWN[component_index]}"]="${component_index}"
+  done
+  check_static_address_conflicts "${manifest}" "${bridge}" component_offsets "${components_arr[@]}" || return 1
+
   msg_info "deploy plan: ${components_arr[*]}"
   plan_dependency_warnings "${components_arr[@]}"
 
-  local component template
-  local component_index=0
   local deploy_failures=0
   local deploy_successes=0
   for component in "${components_arr[@]}"; do
-    if deploy_one "${component}" "${manifest}" "${component_index}" template; then
+    if deploy_one "${component}" "${manifest}" "${component_offsets[${component}]}" template; then
       deploy_successes=$((deploy_successes + 1))
     else
       msg_error "${component} deployment failed"
@@ -1071,7 +1191,6 @@ main() (
       fi
       deploy_failures=$((deploy_failures + 1))
     fi
-    component_index=$((component_index + 1))
   done
 
   exit_status="$(deploy_exit_status "${deploy_failures}" "${deploy_successes}")"
