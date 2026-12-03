@@ -46,6 +46,14 @@ if [[ "$4" != "${approved_revision}" ]]; then
   exit 1
 fi
 
+# LXC creation metadata first became available in Proxmox VE 9.3.
+version="$(pveversion)"
+if [[ ! "${version}" =~ ^pve-manager/([1-9][0-9]*)\.([0-9]+)\. ]] ||
+   (( BASH_REMATCH[1] < 9 || (BASH_REMATCH[1] == 9 && BASH_REMATCH[2] < 3) )); then
+  echo 'CI requires Proxmox VE 9.3 or later for LXC creation records' >&2
+  exit 1
+fi
+
 mkdir -- "${work_dir}"
 mkdir -- "${work_dir}/checkout"
 git -C "${approved_checkout}" archive "${approved_revision}" | tar -x -C "${work_dir}/checkout"
@@ -56,7 +64,7 @@ umask 0022
 result="${work_dir}/result.json"
 bash scripts/install.sh --components "${target}" --preset minimal \
   --bridge vmbr0 --storage local-lvm --ip-mode dhcp --non-interactive \
-  --vmid-start 9000 --ci-tag "${marker}" --state-dir "${work_dir}" \
+  --vmid-start 9000 --ci-run-tag "${marker}" --state-dir "${work_dir}" \
   --json-out "${result}" --mcp-config-out "${work_dir}/mcp-clients.json" \
   --navigator-out "${work_dir}/navigator.json" --log-file "${work_dir}/install.log"
 

@@ -101,7 +101,7 @@ parse_args() {
   local flag
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --components|--preset|--bridge|--storage|--ip-mode|--ip-range|--vlan|--vmid-start|--manifest|--state-dir|--json-out|--mcp-config-out|--navigator-out|--log-file|--mcp-bind-host|--health-report-out|--ci-tag)
+      --components|--preset|--bridge|--storage|--ip-mode|--ip-range|--vlan|--vmid-start|--manifest|--state-dir|--json-out|--mcp-config-out|--navigator-out|--log-file|--mcp-bind-host|--health-report-out|--ci-run-tag)
         flag="$1"
         if [[ $# -lt 2 || "$2" == --* ]]; then
           printf 'missing value for %s\n' "${flag}" >&2
@@ -117,7 +117,7 @@ parse_args() {
           --ip-range)       OPT_IP_RANGE="$2" ;;
           --vlan)           OPT_VLAN="$2" ;;
           --vmid-start)     OPT_VMID_START="$2" ;;
-          --ci-tag)         OPT_CI_TAG="$2" ;;
+          --ci-run-tag)         OPT_CI_TAG="$2" ;;
           --manifest)       OPT_MANIFEST="$2" ;;
           --state-dir)      OPT_STATE_DIR="$2" ;;
           --json-out)       OPT_JSON_OUT="$2" ;;

@@ -20,22 +20,10 @@ fi
 
 now="$(date +%s)"
 threshold=$((now - MAX_AGE_MIN * 60))
-listing="$(pct list | awk 'NR>1 {print $1}')"
 failed=0
-while IFS= read -r vmid; do
-  [[ "${vmid}" =~ ^[1-9][0-9]{2,8}$ ]] || continue
-  if ! config="$(pct config "${vmid}")"; then
-    failed=1
-    continue
-  fi
-  tags="$(ci_tags "${config}")"
-  marker="$(grep -m1 -Ex 'soc-stack-ci-(gh-[0-9]{1,20}-[0-9]{1,10}|local-[0-9a-f]{32})-(all|wazuh|thehive-cortex|misp|zeek-suricata|dashboards|mcp)' <<< "${tags}")" || continue
-  if ! mtime="$(stat -c %Y "/etc/pve/lxc/${vmid}.conf")"; then
-    failed=1
-    continue
-  fi
-  if (( mtime < threshold )); then
-    ci_destroy_owned "${vmid}" "${marker}" >> "${LOG}" || failed=1
-  fi
-done <<< "${listing}"
+for work_dir in "${CI_ROOT}"/soc-stack-ci-*; do
+  [[ -d "${work_dir}" ]] || continue
+  marker="${work_dir##*/}"
+  cleanup_run "${work_dir}" "${marker}" "${threshold}" >> "${LOG}" || failed=1
+done
 exit "${failed}"

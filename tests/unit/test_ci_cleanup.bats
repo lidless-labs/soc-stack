@@ -51,11 +51,16 @@ case "$1" in
     rm -f "${CI_FIXTURE}/configs/$2.conf"
     ;;
   create)
+    vmid="$2"
     [[ "${CREATE_FAIL:-0}" != 1 ]] || exit 1
     shift 3
     while (( $# )); do
       if [[ "$1" == "--tags" ]]; then
         echo "tags: $2"
+        {
+          echo "tags: $2"
+          [[ "${OMIT_CTIME:-0}" == 1 ]] || echo 'meta: ctime=1700000000,uid=fixture'
+        } > "${CI_FIXTURE}/configs/${vmid}.conf"
         break
       fi
       shift
@@ -64,12 +69,18 @@ case "$1" in
   *) exit 64 ;;
 esac
 MOCK
+  cat > "${CI_FIXTURE}/bin/pveversion" <<'MOCK'
+#!/usr/bin/env bash
+echo "pve-manager/${PVE_VERSION:-9.3.1}/fixture"
+MOCK
   chmod +x "${CI_FIXTURE}/bin/"*
   # Redirect fixed host paths into the mock host. The base has no CI wrapper.
   if [[ -f "${REPO_ROOT}/tools/soc-stack-ci-host.sh" ]]; then
     sed 's#^CI_ROOT=.*#CI_ROOT="${CI_FIXTURE}"#' \
       "${REPO_ROOT}/tools/soc-stack-ci-host.sh" > "${CI_FIXTURE}/ci-host.sh"
-    cp "${REPO_ROOT}/tests/integration/destroy-test-env.sh" "${CI_FIXTURE}/"
+    sed 's#/etc/pve/lxc#${CI_FIXTURE}/configs#g' \
+      "${REPO_ROOT}/tests/integration/destroy-test-env.sh" > "${CI_FIXTURE}/destroy-test-env.sh"
+    cp "${REPO_ROOT}/scripts/lib/lxc.sh" "${CI_FIXTURE}/"
   fi
   sed -e 's#^CI_ROOT=.*#CI_ROOT="${CI_FIXTURE}"#' \
       -e 's#^LOG=.*#LOG="${CI_FIXTURE}/reaper.log"#' \
@@ -80,7 +91,9 @@ MOCK
 seed_run() {
   export RUN_DIR="${CI_FIXTURE}/soc-stack-ci-gh-42-2-all"
   mkdir "${RUN_DIR}"
-  printf '%s\n' "$@" > "${RUN_DIR}/vmids"
+  for vmid in "$@"; do
+    printf '%s 1700000000 soc-stack-ci-gh-42-2-all\n' "${vmid}"
+  done > "${RUN_DIR}/vmids"
 }
 
 teardown_ci() {
@@ -90,9 +103,9 @@ teardown_ci() {
 @test "teardown removes only recorded VMIDs with this run's marker" {
   seed_run 9001 9002 9003
   printf 'hostname: other\n' > "${CI_FIXTURE}/configs/9001.conf"
-  printf 'tags: another-tag;soc-stack-ci-gh-42-2-all\n' > "${CI_FIXTURE}/configs/9002.conf"
-  printf 'tags: soc-stack-ci-gh-42-20-all\n' > "${CI_FIXTURE}/configs/9003.conf"
-  printf 'tags: soc-stack-ci-gh-42-2-all\n' > "${CI_FIXTURE}/configs/9004.conf"
+  printf 'tags: another-tag;soc-stack-ci-gh-42-2-all\nmeta: ctime=1700000000\n' > "${CI_FIXTURE}/configs/9002.conf"
+  printf 'tags: soc-stack-ci-gh-42-20-all\nmeta: ctime=1700000000\n' > "${CI_FIXTURE}/configs/9003.conf"
+  printf 'tags: soc-stack-ci-gh-42-2-all\nmeta: ctime=1700000000\n' > "${CI_FIXTURE}/configs/9004.conf"
   run teardown_ci
   assert_success
   [ -f "${CI_FIXTURE}/configs/9001.conf" ]
@@ -105,8 +118,8 @@ teardown_ci() {
 
 @test "teardown surfaces a destroy failure and keeps the ledger for retry" {
   seed_run 9001 9002
-  printf 'tags: soc-stack-ci-gh-42-2-all\n' > "${CI_FIXTURE}/configs/9001.conf"
-  printf 'tags: soc-stack-ci-gh-42-2-all\n' > "${CI_FIXTURE}/configs/9002.conf"
+  printf 'tags: soc-stack-ci-gh-42-2-all\nmeta: ctime=1700000000\n' > "${CI_FIXTURE}/configs/9001.conf"
+  printf 'tags: soc-stack-ci-gh-42-2-all\nmeta: ctime=1700000000\n' > "${CI_FIXTURE}/configs/9002.conf"
   export DESTROY_FAIL=9001
   run teardown_ci
   assert_failure
@@ -125,23 +138,36 @@ teardown_ci() {
   assert_failure 255
 }
 
-@test "reaper requires a CI marker and stale configuration" {
+@test "reaper requires a matching creation record, CI marker and stale configuration" {
+  seed_run 9001 9003 9004 9100 9101
+  printf 'tags: soc-stack-ci-gh-42-2-all\nmeta: ctime=1700000001\n' > "${CI_FIXTURE}/configs/9101.conf"
   printf 'hostname: unrelated\n' > "${CI_FIXTURE}/configs/9001.conf"
-  printf 'tags: soc-stack-ci-gh-42-2-all\n' > "${CI_FIXTURE}/configs/9100.conf"
-  printf 'tags: prefix-soc-stack-ci-gh-42-2-all\n' > "${CI_FIXTURE}/configs/9003.conf"
-  printf 'tags: soc-stack-ci-gh-42-2-all\n' > "${CI_FIXTURE}/configs/9004.conf"
-  touch -d '2 hours ago' "${CI_FIXTURE}/configs/"{9001,9003,9100}.conf
+  printf 'tags: soc-stack-ci-gh-42-2-all\nmeta: ctime=1700000000\n' > "${CI_FIXTURE}/configs/9100.conf"
+  printf 'tags: prefix-soc-stack-ci-gh-42-2-all\nmeta: ctime=1700000000\n' > "${CI_FIXTURE}/configs/9003.conf"
+  printf 'tags: soc-stack-ci-gh-42-2-all\nmeta: ctime=1700000000\n' > "${CI_FIXTURE}/configs/9004.conf"
+  touch -d '2 hours ago' "${CI_FIXTURE}/configs/"{9001,9003,9100,9101}.conf
   run bash "${CI_FIXTURE}/reaper.sh"
   assert_success
   [ -f "${CI_FIXTURE}/configs/9001.conf" ]
   [ -f "${CI_FIXTURE}/configs/9003.conf" ]
   [ -f "${CI_FIXTURE}/configs/9004.conf" ]
   [ ! -e "${CI_FIXTURE}/configs/9100.conf" ]
+  [ -f "${CI_FIXTURE}/configs/9101.conf" ]
   [ "$(sed -n '/^destroy /p' "${CALLS}")" = 'destroy 9100' ]
 }
 
+@test "reaper leaves a tagged and stale guest without a creation record alone" {
+  printf 'tags: soc-stack-ci-gh-42-2-all\nmeta: ctime=1700000000\n' > "${CI_FIXTURE}/configs/9001.conf"
+  touch -d '2 hours ago' "${CI_FIXTURE}/configs/9001.conf"
+  run bash "${CI_FIXTURE}/reaper.sh"
+  assert_success
+  [ -f "${CI_FIXTURE}/configs/9001.conf" ]
+  ! grep -q '^destroy ' "${CALLS}"
+}
+
 @test "reaper reports a failed destroy and continues to other stale guests" {
-  printf 'tags: soc-stack-ci-gh-42-2-all\n' > "${CI_FIXTURE}/configs/9001.conf"
+  seed_run 9001 9002
+  printf 'tags: soc-stack-ci-gh-42-2-all\nmeta: ctime=1700000000\n' > "${CI_FIXTURE}/configs/9001.conf"
   cp "${CI_FIXTURE}/configs/9001.conf" "${CI_FIXTURE}/configs/9002.conf"
   touch -d '2 hours ago' "${CI_FIXTURE}/configs/"{9001,9002}.conf
   export DESTROY_FAIL=9001
@@ -160,11 +186,17 @@ teardown_ci() {
   run lxc_create 9001 s3-test template
   assert_success
   assert_output "tags: ${SOC_CI_TAG}"
-  [ "$(cat "${SOC_CI_VMIDS}")" = 9001 ]
+  [ "$(cat "${SOC_CI_VMIDS}")" = "9001 1700000000 ${SOC_CI_TAG}" ]
   export CREATE_FAIL=1
   run lxc_create 9002 s3-test template
   assert_failure
-  [ "$(cat "${SOC_CI_VMIDS}")" = 9001 ]
+  [ "$(cat "${SOC_CI_VMIDS}")" = "9001 1700000000 ${SOC_CI_TAG}" ]
+  unset CREATE_FAIL
+  export OMIT_CTIME=1
+  run lxc_create 9003 s3-test template
+  assert_failure
+  assert_output --partial 'Missing creation timestamp'
+  [ "$(cat "${SOC_CI_VMIDS}")" = "9001 1700000000 ${SOC_CI_TAG}" ]
 }
 
 seed_approved_checkout() {
@@ -174,13 +206,13 @@ seed_approved_checkout() {
 set -eu
 while (( $# )); do
   case "$1" in
-    --ci-tag) tag="$2" ;;
+    --ci-run-tag) tag="$2" ;;
     --state-dir) work_dir="$2" ;;
   esac
   shift
 done
-printf 'tags: %s\n' "${tag}" > "${CI_FIXTURE}/configs/9001.conf"
-printf '9001\n' > "${work_dir}/vmids"
+printf 'tags: %s\nmeta: ctime=1700000000\n' "${tag}" > "${CI_FIXTURE}/configs/9001.conf"
+printf '9001 1700000000 %s\n' "${tag}" > "${work_dir}/vmids"
 echo 'approved install'
 MOCK
   printf 'echo "mock assertion failed" >&2\nexit 7\n' > "${checkout}/tests/integration/assert-wazuh.sh"
@@ -233,4 +265,14 @@ MOCK
   run bash "${REPO_ROOT}/tests/integration/ci-helpers/teardown-test-env.sh" wazuh
   assert_success
   [ ! -e "${CI_FIXTURE}/configs/9001.conf" ]
+}
+
+@test "boot refuses an older Proxmox host before allocating a guest" {
+  seed_approved_checkout
+  export PVE_VERSION=9.2.1
+  run bash "${REPO_ROOT}/tests/integration/ci-helpers/boot-test-env.sh" wazuh
+  assert_failure
+  assert_output --partial 'CI requires Proxmox VE 9.3'
+  [ ! -s "${CALLS}" ]
+  [ ! -e "${CI_FIXTURE}/soc-stack-ci-gh-42-2-wazuh" ]
 }

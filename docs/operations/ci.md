@@ -38,9 +38,25 @@ Effect:
 - Generates an SSH key inside the LXC and authorizes it for a new `gh-runner` user on the Proxmox host
 - Grants `gh-runner` sudo access to the installed, root-owned CI wrapper
 - Installs github-actions-runner inside the LXC and registers it with labels `[self-hosted, soc-stack, proxmox]`
-- Installs a reaper for CI-tagged LXCs whose configurations are older than 90 minutes
+- Installs a reaper for LXCs with matching CI creation records and configurations older than 90 minutes
 
-Update existing runners by rerunning the bootstrap from the root-maintained host checkout before dispatching the updated workflow. The workflow's checked-out commit must match HEAD in that host checkout. The wrapper takes an archive of the approved commit for each run, and teardown removes it after cleanup succeeds.
+## Update an existing runner
+
+Finish any active integration run before updating the root-maintained host checkout. To move an existing runner's public key into the root-controlled SSH authorization store, run on the test host as root:
+
+```bash
+bash tools/setup-ci-runner.sh --authorize-ssh
+```
+
+Use the runner's configured `RUNNER_VMID` if it differs from the default. The command validates the effective SSH configuration before reloading SSH. Check that the runner can still connect after the reload.
+
+Install or refresh the wrapper, sudoers policy, and reaper separately:
+
+```bash
+bash tools/setup-ci-runner.sh --upgrade-wrapper
+```
+
+Both update modes work without a registration token. The wrapper upgrade does not provision SSH or run commands in the runner LXC. Before dispatching CI, use Proxmox VE 9.3 or later for LXC creation metadata and check that the workflow commit matches HEAD in the root-maintained host checkout. The wrapper archives that commit for the run and teardown removes the checkout after cleanup succeeds.
 
 Boot and teardown use the GitHub run ID, attempt, and target to find the same run on the host. If running the helpers locally, invoke both as the same user on the same machine from the same checkout. Run one local pair per checkout and target at a time.
 
@@ -57,9 +73,9 @@ Expect to see one runner named `soc-stack-<hostname>` with `status: "online"` an
 Tokens are one-shot. If you need to re-register (e.g., after wiping the LXC):
 
 ```bash
-# Inside the runner LXC:
+# Inside a newly bootstrapped runner LXC:
 cd /home/runner/actions-runner
-sudo -u runner ./svc.sh stop
+sudo systemctl stop soc-stack-runner.service
 sudo -u runner ./config.sh remove --token <removal-token-from-github-ui>
 # Then re-run setup-ci-runner.sh on the Proxmox host with a new registration token.
 ```
