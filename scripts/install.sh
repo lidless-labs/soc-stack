@@ -271,7 +271,6 @@ source_libs() {
   source "${LIB_DIR}/network.sh"
   source "${LIB_DIR}/preflight.sh"
   source "${LIB_DIR}/lxc.sh"
-  source "${LIB_DIR}/manifest.sh"
   source "${LIB_DIR}/navigator.sh"
   source "${LIB_DIR}/health.sh"
 }
