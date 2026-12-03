@@ -38,6 +38,7 @@ STUB
   cat > "$BATS_TEST_TMPDIR/bin/git" <<'MOCK'
 #!/usr/bin/env bash
 printf '%s\n' "$1" >> "$BOOTSTRAP_TEST_GIT_LOG"
+env | grep -E '^GIT_' | cut -d= -f1 >> "$BOOTSTRAP_TEST_GIT_LOG.env" || true
 if [[ -n "${BOOTSTRAP_TEST_LEGACY_CACHE:-}" &&
       ( "$PWD" == "$BOOTSTRAP_TEST_LEGACY_CACHE" ||
         ( "${1:-}" == -C && "${2:-}" == "$BOOTSTRAP_TEST_LEGACY_CACHE" ) ) ]]; then
@@ -166,4 +167,16 @@ MOCK
   [ ! -e "$cache" ]
   [ -d "$state/bootstrap" ]
   [ -z "$(find "$state/bootstrap" -mindepth 1 -maxdepth 1 -print -quit)" ]
+}
+
+@test "bootstrap ignores inherited Git environment overrides" {
+  mkdir "$BATS_TEST_TMPDIR/exec-path"
+  export GIT_EXEC_PATH="$BATS_TEST_TMPDIR/exec-path"
+  export GIT_SSH_COMMAND=false GIT_ASKPASS=false GIT_TEMPLATE_DIR="$BATS_TEST_TMPDIR/exec-path"
+  export SOC_STACK_REPO_REF="$reviewed_commit" SOC_STACK_REPO_COMMIT="$reviewed_commit"
+  run bash -s -- --dry-run < "$wrapper"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"reviewed installer ran: --dry-run"* ]]
+  [ -s "$BOOTSTRAP_TEST_GIT_LOG.env" ]
+  ! grep -Ev '^GIT_(CONFIG_NOSYSTEM|CONFIG_GLOBAL)$' "$BOOTSTRAP_TEST_GIT_LOG.env"
 }

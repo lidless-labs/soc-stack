@@ -51,9 +51,14 @@ fi
 CHECKOUT="$(mktemp -d -- "${BOOTSTRAP_PARENT}/checkout.XXXXXXXX")"
 trap 'rm -rf -- "${CHECKOUT}"' EXIT
 
+# Drop every inherited Git variable so the caller's environment cannot change
+# how the bootstrap fetches, checks out or verifies the installer.
+while IFS= read -r git_var; do
+  unset "${git_var}"
+done < <(compgen -e -X '!GIT_*')
+unset git_var
+
 bootstrap_git() (
-  unset GIT_CONFIG GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_DIR GIT_COMMON_DIR \
-    GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
   GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
     git -c core.hooksPath=/dev/null -c core.fsmonitor=false -C "${CHECKOUT}" "$@"
 )
