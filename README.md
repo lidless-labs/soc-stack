@@ -11,7 +11,18 @@ This guide covers the current source on `main`. The latest tagged release is [v1
 
 Run the installer as root on a Proxmox VE host. The version check accepts Proxmox VE 7 and later. You need a network bridge, storage for container volumes and an Ubuntu 22.04 amd64 LXC template, and outbound access for downloads. The installer can download the template and install missing host tools (`jq`, `curl`, `wget`, and `openssl`). Allow at least 12 GiB of RAM and 120 GB of container disk allocations for the full stack at the `minimal` preset, plus headroom for the host and template.
 
-On the Proxmox host, clone the source and preview the plan:
+For an install from GitHub, clone the repository and check out a reviewed commit or tag. Obtain the full commit SHA from the revision you reviewed before running these commands. Replace the example SHA with that value. To check out a tag, replace the argument to `git checkout` with the reviewed tag and keep the expected commit SHA in the verification step.
+
+```bash
+expected_commit=0123456789abcdef0123456789abcdef01234567
+git clone https://github.com/lidless-labs/soc-stack.git &&
+  cd soc-stack &&
+  git checkout --detach "$expected_commit" &&
+  test "$(git rev-parse HEAD)" = "$expected_commit" &&
+  sudo bash install.sh --components all --preset minimal --dry-run --no-integrate
+```
+
+For the latest development version, the default clone tracks main. On the Proxmox host, clone the source and preview the plan.
 
 ```bash
 git clone --branch main https://github.com/lidless-labs/soc-stack.git
@@ -19,7 +30,7 @@ cd soc-stack
 sudo bash install.sh --components all --preset minimal --dry-run --no-integrate
 ```
 
-The preview can prepare host dependencies and the template and write output files. To deploy the same selection and configure integrations, run:
+The preview can prepare host dependencies and the template and write output files. After the preview succeeds, deploy the same selection and configure integrations.
 
 ```bash
 sudo bash install.sh --components all --preset minimal

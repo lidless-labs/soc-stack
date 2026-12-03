@@ -21,11 +21,11 @@ On the Proxmox test host, as root:
 
 ```bash
 # 1. Get a runner registration token from the GitHub UI:
-#    https://github.com/solomonneas/soc-stack/settings/actions/runners/new
+#    https://github.com/lidless-labs/soc-stack/settings/actions/runners/new
 #    (Token expires in 1 hour; generate just before running setup.)
 
 # 2. Clone the repo if not already present
-git clone https://github.com/solomonneas/soc-stack.git /root/soc-stack
+git clone https://github.com/lidless-labs/soc-stack.git /root/soc-stack
 cd /root/soc-stack
 
 # 3. Run the bootstrap
@@ -74,7 +74,7 @@ The host allows one active integration run at a time. Boot records the GitHub ru
 ## Verify the runner is online
 
 ```bash
-gh api repos/solomonneas/soc-stack/actions/runners --jq '.runners[] | {name, status, labels: [.labels[].name]}'
+gh api repos/lidless-labs/soc-stack/actions/runners --jq '.runners[] | {name, status, labels: [.labels[].name]}'
 ```
 
 Expect to see one runner named `soc-stack-<hostname>` with `status: "online"` and the three labels.

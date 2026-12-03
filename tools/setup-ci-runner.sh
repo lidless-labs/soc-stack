@@ -16,7 +16,7 @@
 #
 # Required env (must be set before running):
 #   GITHUB_RUNNER_TOKEN  - registration token from
-#                         https://github.com/solomonneas/soc-stack/settings/actions/runners/new
+#                         https://github.com/lidless-labs/soc-stack/settings/actions/runners/new
 #   (optional) RUNNER_VMID  - VMID to use (default: 119)
 #   (optional) RUNNER_BRIDGE - bridge for the runner LXC (default: vmbr0)
 #   (optional) RUNNER_STORAGE - storage pool (default: local-lvm)
@@ -125,7 +125,7 @@ if [[ -z "${GITHUB_RUNNER_TOKEN:-}" ]]; then
   cat <<EOF >&2
 GITHUB_RUNNER_TOKEN env var is required.
 Get a token here (it expires in 1 hour):
-  https://github.com/solomonneas/soc-stack/settings/actions/runners/new
+  https://github.com/lidless-labs/soc-stack/settings/actions/runners/new
 Then:
   export GITHUB_RUNNER_TOKEN=<token>
   sudo -E bash tools/setup-ci-runner.sh
@@ -243,7 +243,7 @@ if ! pct exec "${VMID}" -- runuser -u runner -- test -f "${RUNNER_DIR}/.runner";
   pct exec "${VMID}" -- runuser -u runner -- bash -ec '
     cd "$1"
     ./config.sh --unattended --replace \
-      --url https://github.com/solomonneas/soc-stack \
+      --url https://github.com/lidless-labs/soc-stack \
       --token "$2" \
       --name "$3" \
       --labels self-hosted,soc-stack,proxmox \
@@ -283,4 +283,4 @@ GUEST
 fi
 
 log "done. runner LXC=${VMID}, labels=[self-hosted,soc-stack,proxmox]"
-log "verify: gh api repos/solomonneas/soc-stack/actions/runners --jq '.runners[] | {name, status, labels: [.labels[].name]}'"
+log "verify: gh api repos/lidless-labs/soc-stack/actions/runners --jq '.runners[] | {name, status, labels: [.labels[].name]}'"
