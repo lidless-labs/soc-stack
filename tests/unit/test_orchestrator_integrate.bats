@@ -17,6 +17,7 @@ setup() {
 
   parse_args --state-dir "${SOC_STATE_DIR}" --log-file "${SOC_LOG_FILE}"
   source_libs
+  lxc_has_tag() { [[ "$1" == 7000 && "$2" == soc-stack-fixture ]]; }
 }
 
 # make_component <name> <integrate-exit-code> [deployed]
@@ -29,6 +30,8 @@ make_component() {
   chmod +x "${COMPONENTS_DIR}/${name}/integrate.sh"
   if [[ "${deployed}" == "yes" ]]; then
     state_set "${name}" status "deployed"
+    state_set "${name}" lxc.vmid 7000
+    state_set "${name}" lxc.owner_tag soc-stack-fixture
   fi
 }
 

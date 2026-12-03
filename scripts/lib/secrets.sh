@@ -38,9 +38,9 @@ store_secret() {
   # between create and chmod even with a loose inherited umask.
   (
     umask 0077
-    mkdir -p "${SOC_SECRETS_DIR}"
+    mkdir -p "${SOC_SECRETS_DIR}" || exit 1
     chmod 700 "${SOC_SECRETS_DIR}" 2>/dev/null || true
-    printf '%s' "${value}" > "${f}"
+    printf '%s' "${value}" > "${f}" || exit 1
     chmod 600 "${f}"
   )
 }

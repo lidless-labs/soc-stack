@@ -17,18 +17,39 @@ lxc_running() {
 }
 
 # lxc_create <vmid> <hostname> <template> [extra pct args...]
-# Idempotent: if VMID already exists, returns 0 immediately.
+# Existing guests are handled by the caller after checking recorded ownership.
 lxc_create() {
   local vmid="$1"; shift
   local hostname="$1"; shift
   local template="$1"; shift
 
   if lxc_exists "${vmid}"; then
-    msg_info "LXC ${vmid} already exists, skipping create"
-    return 0
+    msg_error "LXC ${vmid} already exists. Refusing to create over it."
+    return 1
   fi
 
+  local tags="${SOC_LXC_OWNER_TAG:-}"
+  if [[ -n "${SOC_CI_TAG:-}" ]]; then
+    tags="${tags:+${tags};}${SOC_CI_TAG}"
+  fi
+  [[ -z "${tags}" ]] || set -- "$@" --tags "${tags}"
   pct create "${vmid}" "${template}" --hostname "${hostname}" "$@"
+}
+
+# lxc_has_tag <vmid> <tag> [hostname]
+# Checks for an exact tag and, if supplied, a matching configured hostname.
+lxc_has_tag() {
+  local config
+  config="$(pct config "$1")" || return 1
+  awk -v tag="$2" -v hostname="${3:-}" '
+    /^hostname: / { configured_hostname = $2 }
+    /^tags: / {
+      sub(/^tags: /, "")
+      count = split($0, tags, /[;,[:space:]]+/)
+      for (i = 1; i <= count; i++) if (tags[i] == tag) found = 1
+    }
+    END { exit !(found && (hostname == "" || hostname == configured_hostname)) }
+  ' <<< "${config}"
 }
 
 # lxc_start <vmid>
@@ -71,9 +92,9 @@ lxc_push_script() {
   local helper
   for helper in "$(dirname "${local_path}")"/*.lib.sh; do
     [[ -f "${helper}" ]] || continue
-    pct push "${vmid}" "${helper}" "$(dirname "${remote_path}")/$(basename "${helper}")"
+    pct push "${vmid}" "${helper}" "$(dirname "${remote_path}")/$(basename "${helper}")" || return 1
   done
-  pct push "${vmid}" "${local_path}" "${remote_path}"
+  pct push "${vmid}" "${local_path}" "${remote_path}" || return 1
   pct exec "${vmid}" -- chmod +x "${remote_path}"
 }
 

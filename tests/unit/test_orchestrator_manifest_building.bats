@@ -71,7 +71,8 @@ setup() {
   local manifest
   manifest="$(build_manifest)"
 
-  deploy_one misp "${manifest}" 1 "local:vztmpl/ubuntu-22.04-standard_22.04-2_amd64.tar.zst"
+  local template="local:vztmpl/ubuntu-22.04-standard_22.04-2_amd64.tar.zst"
+  deploy_one misp "${manifest}" 1 template
 
   grep -q "ip=198.51.100.11/24" "${SOC_LOG_FILE}"
 }
@@ -102,9 +103,10 @@ setup() {
   pct() {
     case "$1" in
       exec)
-        if [[ "$4 $5" == 'bash -c' ]]; then
-          printf '%s/wazuh-fixture.txt\n' "${SOC_SECRETS_DIR}"
-        fi
+        case "$4 ${5:-}" in
+          'bash -c') printf '%s\n' 'wazuh-fixture.txt' ;;
+          'chpasswd ') IFS= read -r _ ;;
+        esac
         ;;
       pull)
         printf '%s %s %s %s\n' "${3##*/}" "$(stat -c %a "${SOC_STATE_DIR}/state")" \
@@ -114,7 +116,8 @@ setup() {
       *) return 79 ;;
     esac
   }
-  run deploy_one wazuh "${manifest}" 0 'fixture-template'
+  local template='fixture-template'
+  run deploy_one wazuh "${manifest}" 0 template
   assert_success
   [[ "$(cat "${PULLS}")" == $'wazuh.json 700 700 --perms 0600\nwazuh-fixture.txt 700 700 --perms 0600' ]]
   [[ "$(stat -c %a "${SOC_SECRETS_DIR}/wazuh-fixture.txt")" == 600 ]]
