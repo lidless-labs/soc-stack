@@ -19,7 +19,7 @@ check_proxmox_version() {
   ver="$(pveversion 2>/dev/null | head -1 | grep -oE '/[0-9]+\.[0-9]+' | head -1 | tr -d /)"
   major="${ver%%.*}"
   if [[ -z "${major}" ]] || (( major < 7 )); then
-    msg_error "Proxmox VE ${ver:-unknown} not supported (requires 7.x or 8.x)"
+    msg_error "Proxmox VE ${ver:-unknown} not supported (requires Proxmox VE 7 or later)"
     return 1
   fi
   msg_ok "Proxmox VE ${ver} detected"
