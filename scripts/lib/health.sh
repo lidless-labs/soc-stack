@@ -431,7 +431,10 @@ emit_health_report() {
       components: $components,
       artifacts: $artifacts,
       summary: $summary
-    }')"
+    }')" || {
+    printf 'cannot serialize health report\n' >&2
+    return 1
+  }
 
   write_private_output "${out}" printf '%s\n' "${report}" || return 1
   printf '%s\n' "${report}"
@@ -458,7 +461,7 @@ run_health_report() {
   if [[ "${rc}" -eq 0 ]]; then
     msg_ok "health report: healthy (written to ${out})"
   else
-    msg_warn "health report: not healthy (written to ${out})"
+    msg_warn "health report: failed or reported an unhealthy status (output path: ${out})"
   fi
   return "${rc}"
 }

@@ -14,16 +14,10 @@ secure_dir() {
 # Rename beside the destination so readers only see complete reports. A
 # destination symlink is replaced by the new file without writing to its target.
 write_private_output() {
-  local out="$1" dir tmp
+  local out="$1" contents
   shift
-  dir="$(dirname -- "${out}")" || return 1
-  ensure_output_dir "${dir}" || return 1
-  tmp="$(umask 077; mktemp -- "${dir}/.soc-output.XXXXXX")" || return 1
-  if "$@" > "${tmp}" && mv -fT -- "${tmp}" "${out}"; then
-    return 0
-  fi
-  rm -f -- "${tmp}"
-  return 1
+  contents="$("$@")" || return 1
+  _soc_write_output report "${out}" <<< "${contents}"
 }
 
 # state_file <component> - print path to that component's state file

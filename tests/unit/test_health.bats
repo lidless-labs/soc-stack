@@ -199,12 +199,32 @@ setup() {
 
 @test "output permissions: degraded health report preserves shared parent and matches stdout" {
   local parent="${BATS_TEST_TMPDIR}/shared"
-  mkdir -m 0775 "${parent}"
+  mkdir -m 1775 "${parent}"
 
   run emit_health_report "${parent}/health.json" wazuh "${parent}/missing-result.json"
 
   assert_failure 1
-  [[ "$(stat -c '%a' "${parent}")" == 775 ]]
+  [[ "$(stat -c '%a' "${parent}")" == 1775 ]]
   [[ "$(stat -c '%a' "${parent}/health.json")" == 600 ]]
   [[ "${output}" == "$(cat "${parent}/health.json")" ]]
+}
+
+@test "strict output paths: failed health serialization preserves the prior report" {
+  export OPT_HEALTH_REPORT_OUT="${BATS_TEST_TMPDIR}/health.json"
+  export OPT_JSON_OUT="${BATS_TEST_TMPDIR}/missing-result.json"
+  export OPT_COMPONENTS=wazuh
+  printf '%s\n' 'previous report' > "${OPT_HEALTH_REPORT_OUT}"
+  jq() {
+    if [[ "${*: -1}" == *'kind: "health_report"'* ]]; then
+      printf '%s\n' 'partial report'
+      return 5
+    fi
+    command jq "$@"
+  }
+
+  run run_health_report
+
+  assert_failure
+  refute_output --partial 'partial report'
+  [[ "$(cat "${OPT_HEALTH_REPORT_OUT}")" == 'previous report' ]]
 }

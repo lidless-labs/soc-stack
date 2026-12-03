@@ -151,45 +151,36 @@ setup() {
 
 @test "output permissions: result keeps shared parent and secures state and secrets" {
   local parent="${BATS_TEST_TMPDIR}/shared"
-  mkdir -m 0775 "${parent}"
+  mkdir -m 1775 "${parent}"
   mkdir -p "${SOC_SECRETS_DIR}"
   chmod 0775 "${SOC_STATE_DIR}/state" "${SOC_SECRETS_DIR}"
 
   emit_final_json "${parent}/result.json"
 
-  [[ "$(stat -c '%a' "${parent}")" == 775 ]]
+  [[ "$(stat -c '%a' "${parent}")" == 1775 ]]
   [[ "$(stat -c '%a' "${SOC_STATE_DIR}/state")" == 700 ]]
   [[ "$(stat -c '%a' "${SOC_SECRETS_DIR}")" == 700 ]]
 }
 
-@test "output permissions: result is private before its first write and renamed into place" {
-  local out="${BATS_TEST_TMPDIR}/result.json" private_file=""
+@test "output permissions: result is absent until serialization completes" {
+  local out="${BATS_TEST_TMPDIR}/result.json"
   umask 0002
   jq() {
     if [[ "$1" == -n ]]; then
       [[ ! -e "${out}" ]] || return 1
-      local writer_pid="${BASHPID}"
-      [[ "$(stat -Lc '%a' "/proc/${writer_pid}/fd/1")" == 600 ]] || return 1
     fi
     command jq "$@"
-  }
-  mv() {
-    private_file="${@: -2:1}"
-    [[ "${private_file%/*}" == "${out%/*}" && "${private_file}" != "${out}" ]] || return 1
-    [[ "$(stat -c '%a' "${private_file}")" == 600 ]] || return 1
-    command mv "$@"
   }
 
   emit_final_json "${out}"
 
-  [[ -n "${private_file}" && ! -e "${private_file}" ]]
   [[ "$(stat -c '%a' "${out}")" == 600 ]]
   jq -e '.version == "1.0"' "${out}"
 }
 
 @test "output permissions: failed result serialization preserves the prior report" {
   local out="${BATS_TEST_TMPDIR}/shared/result.json"
-  mkdir -m 0775 "${out%/*}"
+  mkdir -m 1775 "${out%/*}"
   printf '%s\n' 'previous report' > "${out}"
   jq() {
     if [[ "$1" == -n ]]; then
@@ -203,4 +194,115 @@ setup() {
   assert_failure
   [[ "$(cat "${out}")" == 'previous report' ]]
   [[ "$(find "${out%/*}" -mindepth 1 -maxdepth 1 | wc -l)" -eq 1 ]]
+}
+
+@test "strict output paths: report refuses a symlink before creating missing parents" {
+  local target="${BATS_TEST_TMPDIR}/target"
+  mkdir "${target}"
+  ln -s "${target}" "${BATS_TEST_TMPDIR}/link"
+
+  run emit_final_json "${BATS_TEST_TMPDIR}/link/missing/result.json"
+
+  assert_failure
+  assert_output --partial 'symlink'
+  [[ ! -e "${target}/missing" ]]
+}
+
+@test "strict output paths: report refuses a writable parent without sticky bit" {
+  local parent="${BATS_TEST_TMPDIR}/shared"
+  mkdir -m 0775 "${parent}"
+
+  run emit_final_json "${parent}/result.json"
+
+  assert_failure
+  assert_output --partial 'sticky bit'
+  [[ ! -e "${parent}/result.json" ]]
+  [[ "$(stat -c '%a' "${parent}")" == 775 ]]
+}
+
+@test "strict output paths: report creates private parents inside a sticky directory" {
+  local parent="${BATS_TEST_TMPDIR}/shared"
+  mkdir -m 1777 "${parent}"
+  umask 0002
+
+  run emit_final_json "${parent}/one/two/result.json"
+
+  assert_success
+  [[ "$(stat -c '%a' "${parent}")" == 1777 ]]
+  [[ "$(stat -c '%a' "${parent}/one")" == 700 ]]
+  [[ "$(stat -c '%a' "${parent}/one/two")" == 700 ]]
+  [[ "$(stat -c '%a' "${parent}/one/two/result.json")" == 600 ]]
+}
+
+@test "strict output paths: report refuses a foreign-owned sticky parent" {
+  local parent="${BATS_TEST_TMPDIR}/shared"
+  mkdir -m 1777 "${parent}"
+
+  python3 - "${REPO_ROOT}/scripts/lib/output_path.py" "${parent}" <<'PY'
+import os
+import runpy
+import sys
+from types import SimpleNamespace
+from unittest.mock import patch
+
+helper_path, parent = sys.argv[1:]
+helper = runpy.run_path(helper_path)
+wanted = os.stat(parent)
+real_fstat = os.fstat
+
+def foreign_parent(fd):
+    info = real_fstat(fd)
+    if (info.st_dev, info.st_ino) == (wanted.st_dev, wanted.st_ino):
+        return SimpleNamespace(st_uid=os.geteuid() + 1, st_mode=info.st_mode)
+    return info
+
+with patch.object(os, "fstat", side_effect=foreign_parent):
+    try:
+        with helper["output_parent"](os.path.join(parent, "result.json")):
+            raise AssertionError("foreign-owned output parent was accepted")
+    except PermissionError as error:
+        assert "owned by root or the installer user" in str(error), error
+PY
+}
+
+@test "strict output paths: report writes through the private creation descriptor" {
+  local out="${BATS_TEST_TMPDIR}/result.json"
+
+  python3 - "${REPO_ROOT}/scripts/lib/output_path.py" "${out}" <<'PY'
+import io
+import os
+import runpy
+import shutil
+import stat
+import sys
+from unittest.mock import patch
+
+helper_path, destination = sys.argv[1:]
+helper = runpy.run_path(helper_path)
+real_open = os.open
+created = []
+payload = b'{"ok":true}\n'
+parent_dir = os.path.dirname(destination)
+previous_entries = set(os.listdir(parent_dir))
+
+def remember_creation(path, flags, *args, **kwargs):
+    fd = real_open(path, flags, *args, **kwargs)
+    assert flags & os.O_EXCL and flags & os.O_NOFOLLOW
+    assert stat.S_IMODE(os.fstat(fd).st_mode) == 0o600
+    created.append(fd)
+    return fd
+
+def check_write(source, output):
+    assert created == [output.fileno()]
+    assert not os.path.lexists(destination)
+    output.write(source.read())
+
+with helper["output_parent"](destination) as (parent, name):
+    with patch.object(os, "open", side_effect=remember_creation):
+        with patch.object(shutil, "copyfileobj", side_effect=check_write):
+            helper["write_report"](parent, name, io.BytesIO(payload))
+with open(destination, "rb") as report:
+    assert report.read() == payload
+assert set(os.listdir(parent_dir)) == previous_entries | {name}
+PY
 }

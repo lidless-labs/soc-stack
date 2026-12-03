@@ -942,6 +942,10 @@ integrate_all() {
 main() (
   parse_args "$@" || return 2
   [[ "${OPT_EARLY_EXIT}" == "1" ]] && return 0
+  if ! command -v python3 >/dev/null 2>&1; then
+    printf 'missing dependency: python3 (install with: apt-get install -y python3)\n' >&2
+    return 1
+  fi
 
   # Opt-in health report: read-only path, skips deploy/integrate entirely.
   if [[ "${OPT_HEALTH_REPORT}" == "1" ]]; then

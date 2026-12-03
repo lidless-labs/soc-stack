@@ -95,7 +95,7 @@ EOF
   export MOCK_APTGET_CALLS_LOG
 
   # Use only fakebin on PATH so jq is not found, triggering bootstrap
-  PATH="${fakebin}" run bootstrap_deps
+  SOC_LOG_FILE=/dev/null PATH="${fakebin}" run bootstrap_deps
   assert_success
   grep -q "apt-get install" "${MOCK_APTGET_CALLS_LOG}"
   grep -q "jq" "${MOCK_APTGET_CALLS_LOG}"

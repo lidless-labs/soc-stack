@@ -47,26 +47,41 @@ setup() {
 
 @test "output permissions: log privately creates a file in a shared parent and appends" {
   local parent="${BATS_TEST_TMPDIR}/shared"
-  mkdir -m 0775 "${parent}"
+  mkdir -m 1775 "${parent}"
   SOC_LOG_FILE="${parent}/install.log"
   umask 0002
 
   msg_info "first message"
   msg_info "second message"
 
-  [[ "$(stat -c '%a' "${parent}")" == 775 ]]
+  [[ "$(stat -c '%a' "${parent}")" == 1775 ]]
   [[ "$(stat -c '%a' "${SOC_LOG_FILE}")" == 600 ]]
   [[ "$(wc -l < "${SOC_LOG_FILE}")" -eq 2 ]]
 }
 
-@test "output permissions: log skips a destination symlink and still writes to stderr" {
+@test "strict output paths: logger rejects symlinked ancestors and reports the error" {
+  local target="${BATS_TEST_TMPDIR}/target"
+  mkdir "${target}"
+  ln -s "${target}" "${BATS_TEST_TMPDIR}/link"
+  SOC_LOG_FILE="${BATS_TEST_TMPDIR}/link/missing/installer.log"
+
+  run msg_info "still visible"
+
+  assert_failure
+  assert_output --partial 'symlink'
+  assert_output --partial 'still visible'
+  [[ ! -e "${target}/missing" ]]
+}
+
+@test "strict output paths: logger refuses a destination symlink with a nonzero status" {
   local target="${BATS_TEST_TMPDIR}/destination"
   printf '%s\n' 'original contents' > "${target}"
   ln -s "${target}" "${SOC_LOG_FILE}"
 
-  run --separate-stderr msg_info "still visible"
+  run msg_info "still visible"
 
-  assert_success
-  [[ "${stderr}" == *"still visible"* ]]
+  assert_failure
+  assert_output --partial 'symlink'
+  assert_output --partial 'still visible'
   [[ "$(cat "${target}")" == 'original contents' ]]
 }

@@ -125,12 +125,12 @@ write_state() {
 
 @test "output permissions: standalone Navigator export preserves shared parent" {
   local parent="${BATS_TEST_TMPDIR}/shared"
-  mkdir -m 0775 "${parent}"
+  mkdir -m 1775 "${parent}"
 
   run "${REPO_ROOT}/tools/export-navigator-layer.sh" --state-dir "${SOC_STATE_DIR}" --out "${parent}/layer.json"
 
   assert_success
-  [[ "$(stat -c '%a' "${parent}")" == 775 ]]
+  [[ "$(stat -c '%a' "${parent}")" == 1775 ]]
   [[ "$(stat -c '%a' "${parent}/layer.json")" == 600 ]]
   jq -e '.domain == "enterprise-attack"' "${parent}/layer.json"
 }
