@@ -41,8 +41,16 @@ allocate_ip() {
 }
 
 # validate_bridge <name>
-# Exit 0 if the bridge exists on the host; non-zero otherwise.
+# Require a Linux bridge with this exact Proxmox-compatible interface name.
 validate_bridge() {
-  local bridge="$1"
-  ip link show "${bridge}" >/dev/null 2>&1 || ip a 2>/dev/null | grep -q "^[0-9]*: ${bridge}:"
+  local bridge="$1" links
+  [[ "${bridge}" =~ ^[A-Za-z0-9_.-]{1,15}$ ]] || return 1
+  case "${bridge}" in
+    .|..|lo|dev|down|group|master|nomaster|novf|type|up|vrf) return 1 ;;
+  esac
+
+  links="$(ip -j -d link show dev "${bridge}")" || return 1
+  jq -e --arg name "${bridge}" '
+    length == 1 and .[0].ifname == $name and .[0].linkinfo.info_kind == "bridge"
+  ' <<< "${links}" >/dev/null
 }
