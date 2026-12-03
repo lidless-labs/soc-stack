@@ -45,8 +45,9 @@ setup() {
 
 @test "gen_password rejects short output without returning a partial password" {
   run bash -o pipefail -c '
+    trap "" PIPE
     source "${REPO_ROOT}/scripts/lib/secrets.sh"
-    tr() { printf "Ab_"; }
+    tr() { cat > /dev/null; printf "Ab_"; }
     gen_password 8
   '
   assert_failure
