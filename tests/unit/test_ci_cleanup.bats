@@ -103,7 +103,7 @@ teardown_ci() {
 @test "teardown removes only recorded VMIDs with this run's marker" {
   seed_run 9001 9002 9003
   printf 'hostname: other\n' > "${CI_FIXTURE}/configs/9001.conf"
-  printf 'tags: another-tag;soc-stack-ci-gh-42-2-all\nmeta: ctime=1700000000\n' > "${CI_FIXTURE}/configs/9002.conf"
+  printf 'tags: soc-stack-abcdef;soc-stack-ci-gh-42-2-all\nmeta: ctime=1700000000\n' > "${CI_FIXTURE}/configs/9002.conf"
   printf 'tags: soc-stack-ci-gh-42-20-all\nmeta: ctime=1700000000\n' > "${CI_FIXTURE}/configs/9003.conf"
   printf 'tags: soc-stack-ci-gh-42-2-all\nmeta: ctime=1700000000\n' > "${CI_FIXTURE}/configs/9004.conf"
   run teardown_ci
@@ -142,7 +142,7 @@ teardown_ci() {
   seed_run 9001 9003 9004 9100 9101
   printf 'tags: soc-stack-ci-gh-42-2-all\nmeta: ctime=1700000001\n' > "${CI_FIXTURE}/configs/9101.conf"
   printf 'hostname: unrelated\n' > "${CI_FIXTURE}/configs/9001.conf"
-  printf 'tags: soc-stack-ci-gh-42-2-all\nmeta: ctime=1700000000\n' > "${CI_FIXTURE}/configs/9100.conf"
+  printf 'tags: soc-stack-abcdef;soc-stack-ci-gh-42-2-all\nmeta: ctime=1700000000\n' > "${CI_FIXTURE}/configs/9100.conf"
   printf 'tags: prefix-soc-stack-ci-gh-42-2-all\nmeta: ctime=1700000000\n' > "${CI_FIXTURE}/configs/9003.conf"
   printf 'tags: soc-stack-ci-gh-42-2-all\nmeta: ctime=1700000000\n' > "${CI_FIXTURE}/configs/9004.conf"
   touch -d '2 hours ago' "${CI_FIXTURE}/configs/"{9001,9003,9100,9101}.conf
@@ -177,15 +177,24 @@ teardown_ci() {
   [ ! -e "${CI_FIXTURE}/configs/9002.conf" ]
 }
 
-@test "the LXC create path sets the marker and records only successful creates" {
+@test "the LXC create path sends both tags once and records only successful creates" {
   source_lib logging
   source_lib lxc
-  export SOC_CI_TAG=soc-stack-ci-gh-42-2-all
+  export SOC_LXC_OWNER_TAG=soc-stack-abcdef SOC_CI_TAG=soc-stack-ci-gh-42-2-all
   export SOC_CI_VMIDS="${CI_FIXTURE}/vmids"
   : > "${SOC_CI_VMIDS}"
   run lxc_create 9001 s3-test template
   assert_success
-  assert_output "tags: ${SOC_CI_TAG}"
+  assert_output "tags: ${SOC_LXC_OWNER_TAG};${SOC_CI_TAG}"
+  run lxc_has_tag 9001 "${SOC_LXC_OWNER_TAG}"
+  assert_success
+  awk '/^create / {
+    for (i = 1; i <= NF; i++) if ($i == "--tags") count++
+  } END { exit count != 1 }' "${CALLS}"
+  [ "$(cat "${SOC_CI_VMIDS}")" = "9001 1700000000 ${SOC_CI_TAG}" ]
+  run lxc_create 9001 s3-test template
+  assert_failure
+  [ "$(grep -c '^create ' "${CALLS}")" -eq 1 ]
   [ "$(cat "${SOC_CI_VMIDS}")" = "9001 1700000000 ${SOC_CI_TAG}" ]
   export CREATE_FAIL=1
   run lxc_create 9002 s3-test template

@@ -19,18 +19,15 @@ mcp_load_deployed_servers "${MCP_STATE}"
 mcp_vmid="$(jq -r '.lxc.vmid // empty' "${MCP_STATE}")"
 [[ -n "${mcp_vmid}" ]] || { log "mcp has no VMID"; exit 0; }
 
-# Temp files hold credentials; make sure they vanish even if a pct call dies.
-TMP_CLEANUP=()
-trap '[[ ${#TMP_CLEANUP[@]} -gt 0 ]] && rm -f "${TMP_CLEANUP[@]}"' EXIT
-
-write_env() {
+write_env() (
   local server="$1"; shift
   mcp_server_selected "${server}" || return 0
   # remaining args are KEY=value pairs
   local env_file="/etc/soc-mcp/${server}.env"
   local tmp
+  umask 0077
   tmp="$(mktemp)"
-  TMP_CLEANUP+=("${tmp}")
+  trap 'rm -f -- "${tmp}" "${tmp}.new"' EXIT
   pct exec "${mcp_vmid}" -- cat "${env_file}" > "${tmp}" 2>/dev/null || true
   # Rebuild line-by-line instead of sed: credential values must never be
   # interpolated into a sed expression (delimiters/backrefs corrupt the file).
@@ -38,23 +35,60 @@ write_env() {
   for kv in "$@"; do
     key="${kv%%=*}"
     if grep -q "^${key}=" "${tmp}"; then
-      grep -v "^${key}=" "${tmp}" > "${tmp}.new" || true
-      mv "${tmp}.new" "${tmp}"
+      grep -v "^${key}=" "${tmp}" > "${tmp}.new" || [[ $? -eq 1 ]] || return 1
+      mv -- "${tmp}.new" "${tmp}"
     fi
     printf '%s\n' "${kv}" >> "${tmp}"
   done
-  pct push "${mcp_vmid}" "${tmp}" "${env_file}"
-  pct exec "${mcp_vmid}" -- chmod 600 "${env_file}"
+  pct push "${mcp_vmid}" "${tmp}" "${env_file}" --perms 0600
   pct exec "${mcp_vmid}" -- systemctl restart "soc-mcp-${server}.service"
-  rm -f "${tmp}"
-}
+)
+
+save_wazuh_api_credentials() (
+  local state="$1" user="$2" tmp
+  tmp="$(mktemp "${state}.XXXXXX")"
+  trap 'rm -f -- "${tmp}"' EXIT
+  jq --arg user "${user}" --rawfile pass /dev/stdin \
+    '.api_credentials = {user: $user, password: $pass}' "${state}" > "${tmp}"
+  mv -fT -- "${tmp}" "${state}"
+)
 
 # --- wazuh ---
 ws="${SOC_STATE_DIR}/state/wazuh.json"
-if [[ -f "${ws}" ]] && [[ "$(jq -r '.status' "${ws}")" == "deployed" ]]; then
-  url="$(jq -r '.api_url' "${ws}")"
-  pw="$(jq -r '.credentials.password' "${ws}")"
-  write_env wazuh "WAZUH_URL=${url}" "WAZUH_USER=admin" "WAZUH_PASSWORD=${pw}"
+if mcp_server_selected wazuh && [[ -f "${ws}" && "$(jq -r '.status' "${ws}")" == "deployed" ]]; then
+  url="$(jq -r '.api_url // empty' "${ws}")"
+  wazuh_user="$(jq -r '.api_credentials.user // empty' "${ws}")"
+  pw="$(jq -r '.api_credentials.password // empty' "${ws}")"
+  migrate=0
+  if [[ -z "${wazuh_user}" || -z "${pw}" ]]; then
+    wazuh_vmid="$(jq -r '.lxc.vmid // empty' "${ws}")"
+    wazuh_deploy="$(dirname "${BASH_SOURCE[0]}")/../wazuh/deploy.sh"
+    if [[ -z "${wazuh_vmid}" ]] ||
+       ! pw="$(pct exec "${wazuh_vmid}" -- bash -s -- --read-api-password < "${wazuh_deploy}" 2>/dev/null)" ||
+       [[ -z "${pw}" ]]; then
+      log "could not recover Wazuh API credentials from the existing Wazuh LXC"
+      exit 1
+    fi
+    wazuh_user=wazuh
+    migrate=1
+  fi
+
+  # Authenticate from the MCP LXC. Pass the authorization header on stdin
+  # and discard the response token after checking it.
+  auth="$(printf '%s' "${wazuh_user}:${pw}" | base64 -w0)"
+  if [[ -z "${url}" ]] || ! printf 'Authorization: Basic %s\n' "${auth}" |
+    pct exec "${mcp_vmid}" -- curl -q --fail --silent --insecure --noproxy '*' \
+      --connect-timeout 3 --max-time 8 --header @- --request POST \
+      "${url%/}/security/user/authenticate" |
+    jq -e '.error == 0 and ((.data.token // "") | length > 0)' >/dev/null 2>&1; then
+    log "Wazuh API authentication failed from the MCP LXC"
+    exit 1
+  fi
+  if (( migrate )); then
+    printf '%s' "${pw}" | save_wazuh_api_credentials "${ws}" "${wazuh_user}"
+  fi
+  write_env wazuh "WAZUH_URL=${url}" "WAZUH_USER=${wazuh_user}" "WAZUH_PASSWORD=${pw}"
+  unset auth pw
   log "wired wazuh-mcp"
 fi
 

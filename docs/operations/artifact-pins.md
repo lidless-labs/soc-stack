@@ -30,7 +30,7 @@ Keep MISP within major version 2 and Wazuh within 4.9 for this issue.
 | `thehiveproject/cortex:3.1.8` | `sha256:ae8b3d72eb5de785513bc33492d93278c32b79d9ff89401463c3a9c577e0bc0b` | [registry manifest](https://registry-1.docker.io/v2/thehiveproject/cortex/manifests/3.1.8) |
 | `docker.elastic.co/elasticsearch/elasticsearch:7.17.20` | `sha256:a3501dfbeffdebf78b3f51fe22bfee917a7daae81fdfa202fdf21047097b8531` | [official registry URL](https://docker.elastic.co/v2/elasticsearch/elasticsearch/manifests/7.17.20); operator-supplied manifest-list digest, not independently verified in Cloud |
 
-## Wazuh installer
+## Wazuh installer and agent
 
 The operator supplied the checksum of
 [`https://packages.wazuh.com/4.9/wazuh-install.sh`](https://packages.wazuh.com/4.9/wazuh-install.sh)
@@ -42,6 +42,12 @@ recorded SHA-256 before executing any installer command and fails closed with a
 message naming expected Wazuh 4.9.2 if upstream bytes differ. Tests use harmless
 fixtures, not the real installer. After verification, the script is moved beside
 `config.yml` so the assistant retains its existing relative config/archive paths.
+
+Zeek integration reads the manager pin from the Wazuh deploy script and installs
+`wazuh-agent=4.9.2-1` from the [Wazuh APT repository](https://packages.wazuh.com/4.x/apt/).
+It holds the package and verifies the agent connects. If an existing agent is
+already installed at a different version, integration fails and reports both
+versions.
 
 ## mcp-proxy
 

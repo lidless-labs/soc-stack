@@ -1,23 +1,20 @@
 #!/usr/bin/env bash
 # scripts/lib/network.sh - VMID + IP allocation, bridge validation
-# Requires: pct, qm, ip available on PATH
+# Requires: lib/logging.sh, pct, qm, ip available on PATH
 
 # next_vmid <start>
 # Returns the lowest unused VMID >= start, considering both LXC (pct) and VM (qm).
 next_vmid() {
-  local start="$1"
-  local used=()
-  while IFS= read -r line; do
-    local id="${line%% *}"
-    [[ "${id}" =~ ^[0-9]+$ ]] && used+=("${id}")
-  done < <(pct list 2>/dev/null | tail -n +2)
-  while IFS= read -r line; do
-    local id="${line%% *}"
-    [[ "${id}" =~ ^[0-9]+$ ]] && used+=("${id}")
-  done < <(qm list 2>/dev/null | tail -n +2)
+  local candidate="$1" containers vms id
+  containers="$(pct list)" || { msg_error "could not list Proxmox containers"; return 1; }
+  vms="$(qm list)" || { msg_error "could not list Proxmox VMs"; return 1; }
 
-  local candidate="${start}"
-  while printf '%s\n' "${used[@]}" | grep -qx "${candidate}"; do
+  local -A used=()
+  while read -r id _; do
+    [[ "${id}" =~ ^[0-9]+$ ]] && used["${id}"]=1
+  done <<< "${containers}"$'\n'"${vms}"
+
+  while [[ -n "${used[${candidate}]:-}" ]]; do
     candidate=$((candidate + 1))
   done
   printf '%s\n' "${candidate}"
