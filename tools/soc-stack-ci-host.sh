@@ -17,7 +17,7 @@ if [[ ! "${run_key}" =~ ^(gh-[0-9]{1,20}-[0-9]{1,10}|local-[0-9a-f]{32})$ ]]; th
   exit 64
 fi
 marker="soc-stack-ci-${run_key}-${target}"
-work_dir="${CI_ROOT}/${marker}"
+active_file="${CI_ROOT}/active-run"
 
 # Serialize deploy, teardown and reaping on this host.
 exec 9>"${CI_ROOT}/cleanup.lock"
@@ -26,13 +26,28 @@ flock 9
 case "${action}" in
   teardown)
     [[ $# -eq 3 ]] || exit 64
-    [[ -d "${work_dir}" ]] || exit 0
-    bash "${CI_ROOT}/destroy-test-env.sh" "${work_dir}" "${marker}"
+    if [[ ! -f "${active_file}" ]] || ! IFS= read -r active_marker < "${active_file}" ||
+       [[ "${marker}" != "${active_marker}" ]]; then
+      echo 'Teardown request does not match the active CI run' >&2
+      exit 1
+    fi
+    work_dir="${CI_ROOT}/${active_marker}"
+    if [[ ! -d "${work_dir}" ]]; then
+      rm -f -- "${active_file}"
+      echo 'The active CI run workspace is missing' >&2
+      exit 1
+    fi
+    bash "${CI_ROOT}/destroy-test-env.sh" "${work_dir}" "${active_marker}"
     rm -rf -- "${work_dir}"
+    rm -f -- "${active_file}"
     exit 0
     ;;
   boot)
     [[ $# -eq 4 && "$4" =~ ^[0-9a-f]{40}$ ]] || exit 64
+    if [[ -e "${active_file}" ]]; then
+      echo 'An integration run is already active' >&2
+      exit 1
+    fi
     ;;
   *) echo "expected boot or teardown" >&2; exit 64 ;;
 esac
@@ -54,7 +69,15 @@ if [[ ! "${version}" =~ ^pve-manager/([1-9][0-9]*)\.([0-9]+)\. ]] ||
   exit 1
 fi
 
+work_dir="${CI_ROOT}/${marker}"
 mkdir -- "${work_dir}"
+
+# Publish the active run under the host lock before starting any guest.
+active_tmp="$(mktemp "${CI_ROOT}/.active-run.XXXXXX")"
+trap 'rm -f -- "${active_tmp}"' EXIT
+printf '%s\n' "${marker}" > "${active_tmp}"
+mv -fT -- "${active_tmp}" "${active_file}"
+
 mkdir -- "${work_dir}/checkout"
 git -C "${approved_checkout}" archive "${approved_revision}" | tar -x -C "${work_dir}/checkout"
 cd "${work_dir}/checkout"

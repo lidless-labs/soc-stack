@@ -58,7 +58,7 @@ bash tools/setup-ci-runner.sh --upgrade-wrapper
 
 Both update modes work without a registration token. The wrapper upgrade does not provision SSH or run commands in the runner LXC. Before dispatching CI, use Proxmox VE 9.3 or later for LXC creation metadata and check that the workflow commit matches HEAD in the root-maintained host checkout. The wrapper archives that commit for the run and teardown removes the checkout after cleanup succeeds.
 
-Boot and teardown use the GitHub run ID, attempt, and target to find the same run on the host. If running the helpers locally, invoke both as the same user on the same machine from the same checkout. Run one local pair per checkout and target at a time.
+The host allows one active integration run at a time. Boot records the GitHub run ID, attempt, and target, and teardown requires a match. Successful teardown clears the active run so the next boot can start. If running the helpers locally, invoke both as the same user on the same machine from the same checkout.
 
 ## Verify the runner is online
 
@@ -96,4 +96,4 @@ Run the installed reaper as root to apply the same age and ownership checks as c
 /usr/local/bin/soc-stack-test-reaper.sh
 ```
 
-For a failed teardown, retry the teardown helper with the original run ID, attempt, and target. Its VMID ledger stays on the host until cleanup succeeds.
+For a failed teardown, retry the teardown helper with the original run ID, attempt, and target. The host keeps the active run and its VMID ledger until cleanup succeeds.

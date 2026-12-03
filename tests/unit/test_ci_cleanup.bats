@@ -94,6 +94,7 @@ seed_run() {
   for vmid in "$@"; do
     printf '%s 1700000000 soc-stack-ci-gh-42-2-all\n' "${vmid}"
   done > "${RUN_DIR}/vmids"
+  printf '%s\n' "${RUN_DIR##*/}" > "${CI_FIXTURE}/active-run"
 }
 
 teardown_ci() {
@@ -113,6 +114,7 @@ teardown_ci() {
   [ -f "${CI_FIXTURE}/configs/9003.conf" ]
   [ -f "${CI_FIXTURE}/configs/9004.conf" ]
   [ ! -e "${RUN_DIR}" ]
+  [ ! -e "${CI_FIXTURE}/active-run" ]
   [ "$(sed -n '/^destroy /p' "${CALLS}")" = 'destroy 9002' ]
 }
 
@@ -125,11 +127,46 @@ teardown_ci() {
   assert_failure
   assert_output --partial 'mock destroy failed'
   [ -f "${RUN_DIR}/vmids" ]
+  [ -f "${CI_FIXTURE}/active-run" ]
   [ ! -e "${CI_FIXTURE}/configs/9002.conf" ]
   unset DESTROY_FAIL
   run teardown_ci
   assert_success
   [ ! -e "${RUN_DIR}" ]
+}
+
+@test "teardown refuses a different run even when its ledger and guest still exist" {
+  seed_run 9001
+  local other_marker=soc-stack-ci-gh-43-2-all
+  local other_dir="${CI_FIXTURE}/${other_marker}"
+  mkdir "${other_dir}"
+  printf '9002 1700000000 %s\n' "${other_marker}" > "${other_dir}/vmids"
+  printf 'tags: %s\nmeta: ctime=1700000000\n' "${other_marker}" > "${CI_FIXTURE}/configs/9002.conf"
+
+  export GITHUB_RUN_ID=43
+  run teardown_ci
+  assert_failure
+  assert_output --partial 'does not match the active CI run'
+  [ -f "${CI_FIXTURE}/configs/9002.conf" ]
+  [ -f "${other_dir}/vmids" ]
+  [ "$(cat "${CI_FIXTURE}/active-run")" = "${RUN_DIR##*/}" ]
+  [ ! -s "${CALLS}" ]
+}
+
+@test "teardown refuses a completed run key when no active run is recorded" {
+  run teardown_ci
+  assert_failure
+  assert_output --partial 'does not match the active CI run'
+  [ ! -s "${CALLS}" ]
+}
+
+@test "teardown reports a stale active record whose workspace has already gone" {
+  printf '%s\n' soc-stack-ci-gh-42-2-all > "${CI_FIXTURE}/active-run"
+  run teardown_ci
+  assert_failure
+  assert_output --partial 'active CI run workspace is missing'
+  [ ! -e "${CI_FIXTURE}/active-run" ]
+  [ ! -s "${CALLS}" ]
 }
 
 @test "teardown propagates SSH failure" {
@@ -244,7 +281,8 @@ MOCK
 
   export GITHUB_RUN_ATTEMPT=3
   run bash "${REPO_ROOT}/tests/integration/ci-helpers/teardown-test-env.sh" wazuh
-  assert_success
+  assert_failure
+  assert_output --partial 'does not match the active CI run'
   [ -f "${CI_FIXTURE}/configs/9001.conf" ]
 
   export GITHUB_RUN_ATTEMPT=2
@@ -252,6 +290,29 @@ MOCK
   assert_success
   [ ! -e "${CI_FIXTURE}/soc-stack-ci-gh-42-2-wazuh" ]
   [ ! -e "${CI_FIXTURE}/configs/9001.conf" ]
+}
+
+@test "boot refuses a second run until the active run is cleaned up" {
+  seed_approved_checkout
+  run bash "${REPO_ROOT}/tests/integration/ci-helpers/boot-test-env.sh" wazuh
+  assert_failure 7
+  [ "$(cat "${CI_FIXTURE}/active-run")" = soc-stack-ci-gh-42-2-wazuh ]
+
+  export GITHUB_RUN_ATTEMPT=3
+  run bash "${REPO_ROOT}/tests/integration/ci-helpers/boot-test-env.sh" wazuh
+  assert_failure
+  assert_output --partial 'An integration run is already active'
+  [ ! -e "${CI_FIXTURE}/soc-stack-ci-gh-42-3-wazuh" ]
+
+  export GITHUB_RUN_ATTEMPT=2
+  run bash "${REPO_ROOT}/tests/integration/ci-helpers/teardown-test-env.sh" wazuh
+  assert_success
+  [ ! -e "${CI_FIXTURE}/active-run" ]
+
+  export GITHUB_RUN_ATTEMPT=3
+  run bash "${REPO_ROOT}/tests/integration/ci-helpers/boot-test-env.sh" wazuh
+  assert_failure 7
+  [ "$(cat "${CI_FIXTURE}/active-run")" = soc-stack-ci-gh-42-3-wazuh ]
 }
 
 @test "boot rejects an unapproved revision before allocating any resources" {
