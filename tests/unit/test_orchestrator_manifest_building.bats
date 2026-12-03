@@ -85,3 +85,37 @@ setup() {
   [[ "${#SOC_WARNINGS[@]}" -ge 4 ]]
   [[ "$(warnings_json)" == *"mcp selected without wazuh"* ]]
 }
+
+@test "deploy_one secures state and secret directories before private pulls" {
+  parse_args --components wazuh --state-dir "${SOC_STATE_DIR}" --log-file "${SOC_LOG_FILE}"
+  source_libs
+  local manifest
+  manifest="$(build_manifest)"
+  chmod 0755 "${SOC_STATE_DIR}/state" "${SOC_SECRETS_DIR}"
+  export PULLS="${BATS_TEST_TMPDIR}/pulls"
+  next_vmid() { printf '100\n'; }
+  lxc_create() { :; }
+  lxc_start() { :; }
+  lxc_wait_network() { :; }
+  lxc_push_script() { :; }
+  lxc_ip() { printf '192.0.2.10\n'; }
+  pct() {
+    case "$1" in
+      exec)
+        if [[ "$4 $5" == 'bash -c' ]]; then
+          printf '%s/wazuh-fixture.txt\n' "${SOC_SECRETS_DIR}"
+        fi
+        ;;
+      pull)
+        printf '%s %s %s %s\n' "${3##*/}" "$(stat -c %a "${SOC_STATE_DIR}/state")" \
+          "$(stat -c %a "${SOC_SECRETS_DIR}")" "${*:5}" >> "${PULLS}"
+        printf '{}\n' > "$4"
+        ;;
+      *) return 79 ;;
+    esac
+  }
+  run deploy_one wazuh "${manifest}" 0 'fixture-template'
+  assert_success
+  [[ "$(cat "${PULLS}")" == $'wazuh.json 700 700 --perms 0600\nwazuh-fixture.txt 700 700 --perms 0600' ]]
+  [[ "$(stat -c %a "${SOC_SECRETS_DIR}/wazuh-fixture.txt")" == 600 ]]
+}
