@@ -26,6 +26,9 @@ flock 9
 case "${action}" in
   teardown)
     [[ $# -eq 3 ]] || exit 64
+    # This binds teardown to the active run. It does not authenticate the
+    # caller: any gh-runner process can name the active run. See the trust
+    # boundary in docs/operations/ci.md.
     if [[ ! -f "${active_file}" ]] || ! IFS= read -r active_marker < "${active_file}" ||
        [[ "${marker}" != "${active_marker}" ]]; then
       echo 'Teardown request does not match the active CI run' >&2

@@ -40,6 +40,17 @@ Effect:
 - Installs github-actions-runner inside the LXC and registers it with labels `[self-hosted, soc-stack, proxmox]`
 - Installs a reaper for LXCs with matching CI creation records and configurations older than 90 minutes
 
+### Trust boundary
+
+The runner is persistent, not ephemeral, and every job runs as the same `gh-runner` account. The CI wrapper therefore trusts the whole account, not a single job:
+
+- The wrapper allows one integration run at a time and records it as the active run.
+- Teardown only accepts the run key and target of that active run, so it cannot select an older or unrelated workspace.
+- The run key is not a secret. Any process running as `gh-runner` can tear down the active run's CI guests. The reaper and teardown never touch guests without a CI creation record.
+- Integration jobs start only from `workflow_dispatch`, which requires write access to the repository. Pull requests, including forks, never run on this runner.
+
+Per-job isolation needs a separate identity per run, such as ephemeral runners.
+
 ## Update an existing runner
 
 Finish any active integration run before updating the root-maintained host checkout. To move an existing runner's public key into the root-controlled SSH authorization store, run on the test host as root:
