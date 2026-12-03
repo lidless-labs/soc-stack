@@ -224,9 +224,9 @@ health_probe_component() {
           verify_detail="verify.sh exited 0"
           # Integration soft-failures are degraded, not healthy-wash
           case "${integration_status}" in
-            failed)
+            failed|degraded)
               observed="degraded"
-              detail="services healthy but integration.status=failed"
+              detail="services healthy with integration.status=${integration_status}"
               ;;
             "")
               observed="healthy"

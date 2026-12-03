@@ -57,11 +57,34 @@ By default, the installer writes these files in root's home directory:
 
 | File | Contents |
 | --- | --- |
-| `soc-stack.json` | Deployment results, endpoints, and warnings. The result redacts credentials by default. |
+| `soc-stack.json` | Deployment results, endpoints, integrations, warnings, and errors. The result redacts credentials by default. |
 | `mcp-clients.json` | SSE client configuration with bearer tokens for the MCP endpoints. |
 | `soc-stack-navigator.json` | An ATT&CK Navigator layer generated from deployment state and declared coverage. |
 
 Use `--json-out`, `--mcp-config-out`, and `--navigator-out` to choose output paths. Generated secret files go under `/var/lib/soc-stack/secrets/` by default. Treat those files, component state, and the MCP client configuration as private.
+
+### Result JSON
+
+The result `components` array contains the saved deployment state. The
+`integrations` array lists the latest recorded outcome for each deployed
+component's integration, with `component`, `name`, `status`, and `reason`.
+The name defaults to the component ID. With `--no-integrate`, any recorded
+outcomes from earlier runs remain in the report.
+
+| Integration status | Meaning |
+| --- | --- |
+| `integrated` | Integration completed or the connection was already configured. |
+| `skipped` | Integration did not apply, such as when dashboards run without a deployed Zeek sensor. |
+| `degraded` | The component is deployed, but the integration could not complete. |
+| `failed` | The integration script failed without a recorded outcome, or the installer could not verify container ownership. |
+
+Each `errors` entry contains `component`, `phase` (`deployment` or
+`integration`), `status`, and `reason`. Integration errors also include
+`name` and cover both `degraded` and `failed` outcomes.
+
+An otherwise successful installation exits 0 when its integrations succeed or
+are skipped. It exits 4 when deployment succeeds but an integration is
+degraded or failed. A mix of successful and failed deployments still exits 5.
 
 ## Components
 

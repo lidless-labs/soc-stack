@@ -1029,7 +1029,7 @@ deploy_exit_status() {
 
 # integrate_all - run each deployed component's integrate.sh
 # Records integration.status in each component's state file and returns
-# non-zero if any integrate.sh failed (drives exit codes 4/5).
+# non-zero if any integration failed or degraded (drives exit codes 4/5).
 integrate_all() {
   if [[ "${OPT_NO_INTEGRATE}" == "1" ]]; then
     msg_info "skipping integration phase (--no-integrate)"
@@ -1051,19 +1051,40 @@ integrate_all() {
        [[ ! "${vmid}" =~ ^[1-9][0-9]*$ || "${owner_tag}" != soc-stack-* ]] ||
        ! lxc_has_tag "${vmid}" "${owner_tag}"; then
       msg_error "${comp_name}: skipping integration because LXC ownership could not be verified"
-      state_set "${comp_name}" integration.status failed ||
+      record_integration "${comp_name}" failed "LXC ownership could not be verified" ||
         msg_error "${comp_name}: could not record failed integration"
       failures=$((failures + 1))
       continue
     fi
-    msg_info "running ${comp_name}/integrate.sh"
-    if SOC_STATE_DIR="${SOC_STATE_DIR}" "${f}"; then
-      state_set "${comp_name}" "integration.status" "integrated"
-    else
-      record_warning "${comp_name} integrate.sh returned non-zero"
-      state_set "${comp_name}" "integration.status" "failed"
+    # Discard the previous outcome before asking the script to record this run.
+    if ! state_update "${comp_name}" 'del(.integration)'; then
+      msg_error "${comp_name}: could not clear the previous integration outcome"
       failures=$((failures + 1))
+      continue
     fi
+
+    msg_info "running ${comp_name}/integrate.sh"
+    local script_failed=0 integration_status
+    SOC_STATE_DIR="${SOC_STATE_DIR}" "${f}" || script_failed=1
+    integration_status="$(state_get "${comp_name}" integration.status)" || script_failed=1
+    case "${script_failed}:${integration_status}" in
+      0:integrated|0:skipped)
+        continue
+        ;;
+      0:)
+        if record_integration "${comp_name}" integrated "Integration script completed"; then
+          continue
+        fi
+        ;;
+      *:degraded|*:failed)
+        ;;
+      *)
+        record_integration "${comp_name}" failed "Integration script failed" ||
+          msg_error "${comp_name}: could not record failed integration"
+        ;;
+    esac
+    record_warning "${comp_name} integration did not complete successfully"
+    failures=$((failures + 1))
   done
   [[ "${failures}" -eq 0 ]]
 }

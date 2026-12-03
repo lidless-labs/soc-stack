@@ -73,6 +73,13 @@ state_get() {
   jq -r "getpath(\"${key}\" | split(\".\")) // empty" "${f}"
 }
 
+# record_integration <component> <status> <reason> [name]
+# Reasons must be fixed messages and exclude command output and credential values.
+record_integration() {
+  state_update "$1" --arg status "$2" --arg reason "$3" --arg name "${4:-$1}" \
+    '.integration = {$name, $status, $reason}'
+}
+
 # component_secret_files_json <component>
 component_secret_files_json() {
   local component="$1"
@@ -164,14 +171,38 @@ emit_final_json() {
     --arg soc_stack_version "${SOC_STACK_VERSION:-1.0.0}" \
     --argjson components "${components_array}" \
     --argjson warnings "${warnings_json}" \
-    '{
+    '
+    def reason($fallback):
+      (strings | select(length > 0)) // $fallback;
+    def integration_reason:
+      if .status == "failed" then "Integration failed"
+      elif .status == "degraded" then "Integration is degraded"
+      elif .status == "skipped" then "Integration skipped"
+      else "Integration script completed" end;
+    ($components | map(
+      select(.status == "deployed")
+      | .name as $component
+      | .integration
+      | select(.status == "integrated" or .status == "skipped" or
+               .status == "degraded" or .status == "failed")
+      | integration_reason as $fallback
+      | {component: $component, name: (.name // $component), status,
+         reason: (.reason | reason($fallback))}
+    )) as $integrations
+    | {
       version: "1.0",
       installed_at: $installed_at,
       soc_stack_version: $soc_stack_version,
       components: $components,
-      integrations: [],
+      integrations: $integrations,
       warnings: $warnings,
-      errors: []
+      errors: (
+        [$components[] | select(.status == "failed") |
+          {component: .name, phase: "deployment", status,
+           reason: (.error | reason("Component deployment failed"))}]
+        + [$integrations[] | select(.status == "degraded" or .status == "failed") |
+          . + {phase: "integration"}]
+      )
     }'
 }
 
