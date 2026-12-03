@@ -28,7 +28,9 @@ ci_request() {
     revision="$(git -C "${GITHUB_WORKSPACE:-${workspace:-.}}" rev-parse HEAD)"
     [[ "${revision}" =~ ^[0-9a-f]{40}$ ]] || return 64
     # shellcheck disable=SC2029 # Only validated arguments expand on the client.
-    ssh "${PROXMOX_HOST:-gh-runner@proxmox}" "sudo -n /usr/local/sbin/soc-stack-ci-host boot ${target} ${run_key} ${revision}"
+    ssh "${PROXMOX_HOST:-gh-runner@proxmox}" "sudo -n /usr/local/sbin/soc-stack-ci-host boot ${target} ${run_key} ${revision}" || return "$?"
+    # shellcheck disable=SC2029 # Same validated target and run key as boot.
+    ssh "${PROXMOX_HOST:-gh-runner@proxmox}" "sudo -n /usr/local/sbin/soc-stack-ci-host assert ${target} ${run_key}"
   else
     # shellcheck disable=SC2029 # Only validated arguments expand on the client.
     ssh "${PROXMOX_HOST:-gh-runner@proxmox}" "sudo -n /usr/local/sbin/soc-stack-ci-host teardown ${target} ${run_key}"

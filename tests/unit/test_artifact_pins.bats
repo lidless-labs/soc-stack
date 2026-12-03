@@ -232,12 +232,17 @@ PROXY
   # Mock curl: report PIN_ANON for no Authorization header, PIN_WRONG for a wrong
   # token and PIN_GOOD for the recorded token. A 200 mimics SSE's streaming timeout.
   curl() {
-    local code="${PIN_ANON}" arg
-    for arg in "$@"; do
-      case "${arg}" in
-        "Authorization: Bearer fixture") code="${PIN_GOOD}" ;;
-        "Authorization: Bearer "*) code="${PIN_WRONG}" ;;
-      esac
+    local code="${PIN_ANON}" header
+    while (( $# )); do
+      if [[ "$1" == --header && "${2:-}" == @- ]]; then
+        IFS= read -r header
+        case "${header}" in
+          "Authorization: Bearer fixture") code="${PIN_GOOD}" ;;
+          "Authorization: Bearer "*) code="${PIN_WRONG}" ;;
+        esac
+        break
+      fi
+      shift
     done
     printf '%s' "${code}"
     [[ "${code}" != 200 ]] || return 28
