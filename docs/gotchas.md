@@ -29,10 +29,10 @@ The installer sets `INNODB_BUFFER_POOL_SIZE=512M` and passes `--innodb-buffer-po
 The installer generates MISP's API key through the Cake CLI inside the `misp-core` service. If the database is still initializing, the installer retries every 15 seconds for up to 180 seconds.
 
 ```bash
-docker compose exec -T misp-core /var/www/MISP/app/Console/cake user change_authkey admin@example.com
+docker compose exec -T misp-core /var/www/MISP/app/Console/cake user change_authkey admin@admin.test
 ```
 
-Replace `admin@example.com` with the configured administrator's email. Run the command with the component's Compose file.
+The installer creates the administrator as `admin@admin.test` (`MISP_ADMIN_EMAIL` in `scripts/components/misp/deploy.sh`). Run the command with the component's Compose file.
 
 ## General
 
