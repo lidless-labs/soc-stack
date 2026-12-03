@@ -25,10 +25,14 @@ if [[ -z "${thehive_url}" || -z "${thehive_key}" || -z "${cortex_url}" || -z "${
   exit 1
 fi
 
+auth_header="$(mktemp)"
+trap 'rm -f -- "${auth_header}"' EXIT
+printf 'Authorization: Bearer %s\n' "${thehive_key}" > "${auth_header}"
+
 # TheHive -> Cortex connector config (admin API)
 # TheHive 5 API: POST /api/config/cortex with the Cortex server entry.
 # Idempotent: if a server named "S3-CORTEX" is already configured, skip.
-existing="$(curl -sf -H "Authorization: Bearer ${thehive_key}" \
+existing="$(curl -sf -H "@${auth_header}" \
   "${thehive_url}/api/v1/config/cortex" 2>/dev/null \
   | jq -r '.servers[]?.name' 2>/dev/null | grep -x "S3-CORTEX" || true)"
 
@@ -42,16 +46,15 @@ fi
 # Use the external URL since compose exposes it.
 cortex_internal_url="${cortex_url}"
 
-payload="$(jq -n \
+payload="$(printf '%s' "${cortex_key}" | jq -Rs \
   --arg name "S3-CORTEX" \
   --arg url "${cortex_internal_url}" \
-  --arg key "${cortex_key}" \
-  '{servers: [{name: $name, url: $url, auth: {type: "bearer", key: $key}}]}')"
+  '{servers: [{name: $name, url: $url, auth: {type: "bearer", key: .}}]}')"
 
-if curl -sf -H "Authorization: Bearer ${thehive_key}" \
+if printf '%s' "${payload}" | curl -sf -H "@${auth_header}" \
   -H "Content-Type: application/json" \
   -X PUT "${thehive_url}/api/v1/config/cortex" \
-  -d "${payload}" >/dev/null; then
+  --data @- >/dev/null; then
   log "TheHive -> Cortex link configured"
   record_integration thehive-cortex integrated "TheHive Cortex connection configured" thehive-cortex-api
 else

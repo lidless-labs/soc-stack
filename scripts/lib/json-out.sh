@@ -178,10 +178,9 @@ emit_final_json() {
 
   local warnings_json="${SOC_WARNINGS_JSON:-[]}"
 
-  write_private_output "${out}" jq -n \
+  write_private_output "${out}" jq \
     --arg installed_at "${installed_at}" \
     --arg soc_stack_version "${SOC_STACK_VERSION:-1.0.0}" \
-    --argjson components "${components_array}" \
     --argjson attempted "${attempted_integrations}" \
     --argjson warnings "${warnings_json}" \
     '
@@ -192,7 +191,8 @@ emit_final_json() {
       elif .status == "degraded" then "Integration is degraded"
       elif .status == "skipped" then "Integration skipped"
       else "Integration script completed" end;
-    ($components | map(
+    . as $components
+    | ($components | map(
       .name as $component
       | if $attempted == null or ($attempted | index($component)) != null then .
         else del(.integration, .integrations) end
@@ -222,7 +222,7 @@ emit_final_json() {
         + [$integrations[] | select(.status == "degraded" or .status == "failed") |
           . + {phase: "integration"}]
       )
-    }'
+    }' <<< "${components_array}"
 }
 
 # emit_mcp_config <output_path>

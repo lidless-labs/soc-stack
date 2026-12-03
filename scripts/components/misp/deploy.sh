@@ -53,6 +53,25 @@ write_failed() {
 }
 trap 'write_failed "deploy.sh aborted on line $LINENO"' ERR
 
+write_deployed_state() {
+  # Match the trailing newline handling of Bash command substitution on reruns.
+  jq -n \
+    --arg ip "$1" \
+    --arg email "${MISP_ADMIN_EMAIL}" \
+    --rawfile pw "${SECRETS_DIR}/misp-admin.txt" \
+    --rawfile key "${SECRETS_DIR}/misp-apikey.txt" \
+    '{
+      component: "misp",
+      status: "deployed",
+      url: ("https://" + $ip),
+      api_url: ("https://" + $ip),
+      admin_user: $email,
+      admin_password: ($pw | sub("\n+$"; "")),
+      api_key: ($key | sub("\n+$"; "")),
+      services: ["mariadb","redis","misp-core","misp-modules"]
+    }' > "${STATE_FILE}" || write_failed "could not write deployed MISP state"
+}
+
 # --- Idempotency: already running and healthy? ---
 if docker compose -f "${STACK_DIR}/docker-compose.yml" ps 2>/dev/null | grep -q "misp-core.*running"; then
   log "stack already running, refreshing state"
@@ -67,21 +86,7 @@ if docker compose -f "${STACK_DIR}/docker-compose.yml" ps 2>/dev/null | grep -q 
     write_failed "stack is running but stored credentials are incomplete under ${SECRETS_DIR}; run destroy.sh for misp, then redeploy"
   fi
 
-  jq -n \
-    --arg ip "${IP}" \
-    --arg pw "${MISP_PASS}" \
-    --arg key "${MISP_KEY}" \
-    --arg email "${MISP_ADMIN_EMAIL}" \
-    '{
-      component: "misp",
-      status: "deployed",
-      url: ("https://" + $ip),
-      api_url: ("https://" + $ip),
-      admin_user: $email,
-      admin_password: $pw,
-      api_key: $key,
-      services: ["mariadb","redis","misp-core","misp-modules"]
-    }' > "${STATE_FILE}"
+  write_deployed_state "${IP}"
   exit 0
 fi
 
@@ -230,15 +235,17 @@ fi
 log "API key obtained (${#MISP_API_KEY} chars)"
 
 # --- Admin password rotation ---
-# Use printf | curl to avoid bash history expansion on special chars.
 # POST /users/edit/1 with JSON body, Authorization: <api_key> header.
 # Persisted before rotation so a crash mid-rotation is recoverable on re-run.
 MISP_ADMIN_PASS="$(get_or_create_secret misp-admin)"
+auth_header="$(mktemp)"
+trap 'rm -f -- "${auth_header}"' EXIT
+printf 'Authorization: %s\n' "${MISP_API_KEY}" > "${auth_header}"
+
 log "rotating admin password"
-printf '{"password":"%s","confirm_password":"%s"}' \
-  "${MISP_ADMIN_PASS}" "${MISP_ADMIN_PASS}" \
+printf '%s' "${MISP_ADMIN_PASS}" | jq -Rs '{password: ., confirm_password: .}' \
   | curl -skf -X POST "https://localhost/users/edit/1" \
-      -H "Authorization: ${MISP_API_KEY}" \
+      -H "@${auth_header}" \
       -H "Content-Type: application/json" \
       -H "Accept: application/json" \
       --data @- \
@@ -247,10 +254,13 @@ printf '{"password":"%s","confirm_password":"%s"}' \
 
 # Verify the API key actually authenticates before reporting deployed.
 curl -skf "https://localhost/users/view/me" \
-  -H "Authorization: ${MISP_API_KEY}" \
+  -H "@${auth_header}" \
   -H "Accept: application/json" \
   -o /dev/null \
   || write_failed "MISP API key verification failed after rotation"
+
+rm -f -- "${auth_header}"
+trap - EXIT
 
 # --- Persist secrets ---
 printf '%s' "${MISP_ADMIN_PASS}" > "${SECRETS_DIR}/misp-admin.txt"
@@ -259,21 +269,7 @@ chmod 600 "${SECRETS_DIR}/misp-admin.txt" "${SECRETS_DIR}/misp-apikey.txt"
 
 IP="$(hostname -I | awk '{print $1}')"
 
-jq -n \
-  --arg ip "${IP}" \
-  --arg email "${MISP_ADMIN_EMAIL}" \
-  --arg pw "${MISP_ADMIN_PASS}" \
-  --arg key "${MISP_API_KEY}" \
-  '{
-    component: "misp",
-    status: "deployed",
-    url: ("https://" + $ip),
-    api_url: ("https://" + $ip),
-    admin_user: $email,
-    admin_password: $pw,
-    api_key: $key,
-    services: ["mariadb","redis","misp-core","misp-modules"]
-  }' > "${STATE_FILE}"
+write_deployed_state "${IP}"
 
 log "deploy complete: MISP at https://${IP}"
 trap - ERR

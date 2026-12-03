@@ -246,22 +246,21 @@ UEOF
   # Restart so a rerun picks up a new Node, entry point or checkout.
   systemctl restart "soc-mcp-${name}.service" >/dev/null 2>&1 || true
 
-  ENDPOINTS_JSON="$(jq --arg n "${name}" --arg url "http://${ENDPOINT_HOST}:${port}/sse" --arg tok "${token}" \
-    '. + [{name:$n, url:$url, token:$tok}]' <<< "${ENDPOINTS_JSON}")"
+  ENDPOINTS_JSON="$(jq --arg n "${name}" --arg url "http://${ENDPOINT_HOST}:${port}/sse" --rawfile tok "${token_file}" \
+    '. + [{name:$n, url:$url, token:($tok | sub("\n+$"; ""))}]' <<< "${ENDPOINTS_JSON}")"
 done
 
-jq -n \
+jq \
   --arg ip "${IP}" \
   --arg bind_host "${SOC_MCP_BIND_HOST}" \
-  --argjson eps "${ENDPOINTS_JSON}" \
   '{
     component: "mcp",
     status: "deployed",
     host_ip: $ip,
     bind_host: $bind_host,
-    mcp_endpoints: $eps,
-    services: ($eps | map("soc-mcp-" + .name))
-  }' > "${STATE_FILE}"
+    mcp_endpoints: .,
+    services: (map("soc-mcp-" + .name))
+  }' <<< "${ENDPOINTS_JSON}" > "${STATE_FILE}"
 
 log "deployed ${#MCP_SERVERS[@]} MCP servers"
 trap - ERR
