@@ -146,6 +146,7 @@ load helpers/load.bash
 }
 
 @test "NodeSource installer writes a dearmored signed source and installs nodejs" {
+  umask 0002
   local script installer root keyring_dir sources_dir sources calls
   local NODE_MAJOR_VERSION=22
   curl() {

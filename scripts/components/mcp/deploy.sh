@@ -81,8 +81,8 @@ install_nodejs_from_nodesource() {
   rm -f "${sources_dir}/nodesource.sources" "${keyring_dir}/nodesource.gpg"
   install -m 0755 -d "${keyring_dir}" "${sources_dir}"
   curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key \
-    | gpg --dearmor --yes -o "${keyring_dir}/nodesource.gpg"
-  chmod a+r "${keyring_dir}/nodesource.gpg"
+    | (umask 0077; gpg --dearmor --yes -o "${keyring_dir}/nodesource.gpg")
+  chmod 0644 "${keyring_dir}/nodesource.gpg"
   cat > "${sources_dir}/nodesource.sources" <<EOF
 Types: deb
 URIs: https://deb.nodesource.com/node_${NODE_MAJOR_VERSION}.x
