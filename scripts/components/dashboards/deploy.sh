@@ -43,6 +43,7 @@ nodejs_needs_install() {
   (( installed_major < NODE_MAJOR_VERSION ))
 }
 
+# shellcheck disable=SC2120 # tests pass a fake apt root; production calls use the real root.
 cleanup_nodesource_config() {
   local apt_root="${1:-}"
   rm -f "${apt_root}/etc/apt/sources.list.d/nodesource.list" \
@@ -53,6 +54,7 @@ cleanup_nodesource_config() {
   fi
 }
 
+# shellcheck disable=SC2120 # tests pass a fake apt root; production calls use the real root.
 install_nodejs_from_nodesource() {
   local apt_root="${1:-}"
   local keyring_dir="${apt_root}/etc/apt/keyrings"
