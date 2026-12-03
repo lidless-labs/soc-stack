@@ -102,3 +102,11 @@ EOF
   fi
   "${real_jq}" -e '.mcpServers.wazuh.headers.Authorization == "Bearer fixture-argv-token"' "${out}"
 }
+
+@test "emit_mcp_config fails on an empty state file and writes nothing" {
+  : > "${SOC_STATE_DIR}/state/mcp.json"
+  local out="${BATS_TEST_TMPDIR}/mcp.json"
+  run emit_mcp_config "${out}"
+  [ "$status" -ne 0 ]
+  [ ! -e "${out}" ]
+}

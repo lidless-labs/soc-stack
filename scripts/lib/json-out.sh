@@ -233,13 +233,16 @@ emit_mcp_config() {
   local mcp_state="${SOC_STATE_DIR}/state/mcp.json"
 
   # jq reads the state file itself so endpoint tokens stay out of argv.
-  local -a input=(-n)
+  # `input` fails on an empty or unparseable state file instead of
+  # writing an empty config.
+  local -a input=()
+  local state_expr='null'
   if [[ -f "${mcp_state}" ]]; then
     input=("${mcp_state}")
+    state_expr='input'
   fi
 
-  write_private_output "${out}" jq '
-    (.mcp_endpoints // []) as $eps |
+  write_private_output "${out}" jq -n "(${state_expr} | .mcp_endpoints // []) as \$eps"' |
     {
       comment: "Paste the mcpServers block into your MCP client config (Claude Desktop, OpenClaw, etc).",
       mcpServers: ($eps | map({(.name): {
