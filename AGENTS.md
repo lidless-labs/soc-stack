@@ -31,12 +31,12 @@ Report actual command output, not expectations. If anything fails, quote the fai
 
 ## Project Shape
 - One-shot Proxmox VE installer for a full SOC: Wazuh, TheHive + Cortex, MISP, Zeek + Suricata, dashboards, and an MCP component exposing 9 SSE-wrapped MCP servers. Everything is bash plus declarative JSONC manifests.
-- `install.sh` at the repo root is a thin wrapper for `curl | bash`. The real orchestrator is `scripts/install.sh`. Edit the orchestrator, not the wrapper, unless the wrapper itself is the target.
+- `install.sh` at the repo root is the entry point for a local checkout. The wrapper delegates orchestration to `scripts/install.sh`. Edit the wrapper when changing checkout or bootstrap behavior.
 - Shared bash modules live in `scripts/lib/` (logging, secrets, json-out, idempotency, network, manifest, preflight, lxc). When changing one, run its unit tests in isolation: `tests/vendor/bats-core/bin/bats tests/unit/test_<module>.bats`.
 - Each component is a folder under `scripts/components/<name>/` with a fixed interface: `manifest.jsonc`, `lxc-spec.sh`, `deploy.sh`, `verify.sh`, `integrate.sh`, `destroy.sh`. The orchestrator only talks through this interface. To add a component, add a folder with all six files; do not add component special cases to the orchestrator. Contract docs: `docs/adding-a-component.md`; design spec: `docs/design/specs/`.
 
 ## Working Rules
-- Adding or changing a prompt in the installer: stdin is closed under `curl | sudo bash` and the installer auto-enables non-interactive mode, so every prompt must have a flag and a default. A local TTY run without `--components`/`--manifest` opens an interactive picker; preserve both paths.
+- Adding or changing a prompt in the installer: the installer auto-enables non-interactive mode when stdin is unavailable or piped, so every prompt must have a flag and a default. A local TTY run without `--components`/`--manifest` opens an interactive picker; preserve both paths.
 - Changing deploy or recovery logic: re-running a failed install is the supported recovery path. Verify your change keeps reruns safe (state-file skip, `--force` redeploy, exit 4 on integration failure).
 - Touching anything that deploys: check `docs/gotchas.md` first (TheHive startup time, Cortex CSRF, MISP memory on small containers, and more). Scripts must handle everything listed there; an unhandled documented gotcha is a bug. If you hit a new one, add it.
 - Capturing test output: `tests/unit/run.sh` switches the bats formatter to `tap` when stdout is not a TTY. Do not "fix" missing pretty output; the pretty formatter breaks under log capture.

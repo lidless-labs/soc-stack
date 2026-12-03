@@ -4,8 +4,8 @@ contact_links:
     url: https://lidless.dev/soc-stack
     about: Overview, the wider lidless.dev SOC tooling, and where this fits.
   - name: Security report (do not file publicly)
-    url: https://github.com/solomonneas/soc-stack/security/advisories/new
+    url: https://github.com/lidless-labs/soc-stack/security/advisories/new
     about: Report a vulnerability privately. See SECURITY.md. Do not open a public issue for anything that leaks a secret.
   - name: Question or usage help
-    url: https://github.com/solomonneas/soc-stack/discussions
+    url: https://github.com/lidless-labs/soc-stack/discussions
     about: For setup questions and general usage, start a discussion rather than filing a bug.

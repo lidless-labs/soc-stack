@@ -46,7 +46,7 @@ Make one path - `install.sh` - the only path. Designed so an agent can SSH into 
 
 ```bash
 # Default: install everything sensible
-curl -sSL https://raw.githubusercontent.com/solomonneas/soc-stack/main/install.sh \
+curl -sSL https://raw.githubusercontent.com/lidless-labs/soc-stack/main/install.sh \
   | sudo bash
 
 # Agent-style, explicit
