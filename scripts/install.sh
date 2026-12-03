@@ -563,6 +563,18 @@ resolve_template() {
   printf '%s\n' "${template}"
 }
 
+# Pull into a private sibling file so a failed transfer preserves the last copy.
+pull_deploy_output() {
+  local vmid="$1" remote="$2" dest="$3" tmp
+  tmp="$(mktemp "${dest}.XXXXXX")" || return 1
+  if pct pull "${vmid}" "${remote}" "${tmp}" --perms 0600 &&
+     mv -fT -- "${tmp}" "${dest}"; then
+    return 0
+  fi
+  rm -f -- "${tmp}"
+  return 1
+}
+
 # deploy_one <component> <manifest_json> <index> <template>
 # Returns 0 if deployed (or already-deployed), non-zero on failure.
 deploy_one() {
@@ -631,6 +643,11 @@ deploy_one() {
     return 0
   fi
 
+  if ! install -d -m 0700 -- "${SOC_STATE_DIR}/state" "${SOC_SECRETS_DIR}"; then
+    msg_error "${component}: could not secure host state and secrets directories"
+    return 1
+  fi
+
   # Generate root password only when an LXC will actually be created.
   local rootpw
   rootpw="$(gen_password 24)"
@@ -642,7 +659,10 @@ deploy_one() {
   lxc_wait_network "${vmid}"
 
   # Create state dirs INSIDE the LXC (no bind-mount; orchestrator pulls back after)
-  pct exec "${vmid}" -- mkdir -p "${SOC_STATE_DIR}/state" "${SOC_SECRETS_DIR}"
+  if ! pct exec "${vmid}" -- install -d -m 0700 -- "${SOC_STATE_DIR}/state" "${SOC_SECRETS_DIR}"; then
+    msg_error "${component}: could not secure LXC state and secrets directories"
+    return 1
+  fi
 
   # Push and run deploy.sh
   msg_info "running ${component}/deploy.sh inside LXC ${vmid}"
@@ -664,17 +684,19 @@ deploy_one() {
   fi
 
   # Pull deploy outputs from the LXC into the host state dir
-  mkdir -p "${SOC_STATE_DIR}/state" "${SOC_SECRETS_DIR}"
   local in_lxc_state="${SOC_STATE_DIR}/state/${component}.json"
   if pct exec "${vmid}" -- test -f "${in_lxc_state}"; then
-    pct pull "${vmid}" "${in_lxc_state}" "${SOC_STATE_DIR}/state/${component}.json"
+    if ! pull_deploy_output "${vmid}" "${in_lxc_state}" "${SOC_STATE_DIR}/state/${component}.json"; then
+      msg_error "${component}: could not pull deploy state from LXC ${vmid}"
+      return 1
+    fi
   fi
   # Pull any per-component secret files (best-effort)
   while IFS= read -r remote; do
     [[ -n "${remote}" ]] || continue
     local fname
     fname="$(basename "${remote}")"
-    pct pull "${vmid}" "${remote}" "${SOC_SECRETS_DIR}/${fname}" 2>/dev/null || true
+    pull_deploy_output "${vmid}" "${remote}" "${SOC_SECRETS_DIR}/${fname}" 2>/dev/null || true
   done < <(pct exec "${vmid}" -- bash -c "ls \"${SOC_SECRETS_DIR}\"/* 2>/dev/null" || true)
 
   # Persist LXC info into host state now (after pull, so we merge on top)

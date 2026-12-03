@@ -25,14 +25,16 @@ if [[ -f "${MISP_STATE}" ]] && [[ "$(jq -r '.status' "${MISP_STATE}")" == "deplo
     log "wiring Suricata -> MISP rule feed"
 
     tmp="$(mktemp)"
+    trap 'rm -f -- "${tmp}"' EXIT
     cat > "${tmp}" <<EOF
 # S3 Stack: MISP threat intel rule feed
 url = ${misp_url}/attributes/restSearch/returnFormat:snort/type:snort
 secret-code = ${misp_key}
 EOF
     pct exec "${vmid}" -- mkdir -p /etc/suricata/update.d
-    pct push "${vmid}" "${tmp}" /etc/suricata/update.d/misp.conf
-    rm -f "${tmp}"
+    pct push "${vmid}" "${tmp}" /etc/suricata/update.d/misp.conf --perms 0600
+    rm -f -- "${tmp}"
+    trap - EXIT
 
     pct exec "${vmid}" -- bash -c 'cat > /etc/cron.d/s3-misp-rules <<'"'"'CRON'"'"'
 # S3 Stack: hourly MISP rule sync
@@ -41,6 +43,7 @@ CRON'
 
     log "Suricata MISP feed configured"
   else
+    pct exec "${vmid}" -- chmod 0600 /etc/suricata/update.d/misp.conf
     log "Suricata MISP feed already configured, skipping"
   fi
 fi
@@ -85,6 +88,31 @@ if [[ -f "${WAZUH_STATE}" ]] && [[ "$(jq -r '.status' "${WAZUH_STATE}")" == "dep
     log "could not hold the Wazuh agent package"
     exit 1
   fi
+  # Wazuh allows multiple ossec_config blocks. Read the client server
+  # addresses from all blocks and reject a different manager before starting.
+  if ! configured_mgr="$(pct exec "${vmid}" -- python3 - /var/ossec/etc/ossec.conf <<'PYTHON'
+import sys
+from pathlib import Path
+from xml.etree import ElementTree
+
+config = Path(sys.argv[1]).read_text()
+if config.startswith("<?xml"):
+    config = config.split("?>", 1)[1]
+root = ElementTree.fromstring(f"<config>{config}</config>")
+addresses = dict.fromkeys(
+    (node.text or "").strip() for node in root.findall("./ossec_config/client/server/address")
+)
+print(", ".join(addresses))
+PYTHON
+  )"; then
+    log "could not read the Wazuh agent manager address (expected ${wazuh_mgr})"
+    exit 1
+  fi
+  if [[ "${configured_mgr}" != "${wazuh_mgr}" ]]; then
+    log "Wazuh agent manager mismatch: expected ${wazuh_mgr}, found ${configured_mgr:-<missing>}"
+    exit 1
+  fi
+
   if ! pct exec "${vmid}" -- systemctl enable --now wazuh-agent; then
     log "Wazuh agent failed to start"
     exit 1

@@ -15,6 +15,25 @@
 
 set -euo pipefail
 
+wazuh_password() {
+  local account="$1" kind="$2"
+  awk -F"'" -v account="${account}" -v kind="${kind}" '
+    $1 ~ "^[[:blank:]]*" kind "_username:[[:blank:]]*$" && $2 == account {
+      if (getline && $1 ~ "^[[:blank:]]*" kind "_password:[[:blank:]]*$") print $2
+      exit
+    }'
+}
+
+# The host can stream this script into a running LXC to recover an older
+# install's API password without running the installer or extracting files.
+if [[ "${1:-}" == --read-api-password ]]; then
+  # The installer leaves its archive beside itself in root's home.
+  cd /root
+  tar -xOf wazuh-install-files.tar wazuh-install-files/wazuh-passwords.txt |
+    wazuh_password wazuh api
+  exit
+fi
+
 : "${SOC_STATE_DIR:?SOC_STATE_DIR must be set}"
 : "${SOC_COMPONENT:=wazuh}"
 
@@ -47,15 +66,6 @@ write_failed() {
 }
 
 trap 'write_failed "deploy.sh aborted on line $LINENO"' ERR
-
-wazuh_password() {
-  local account="$1" kind="$2"
-  awk -F"'" -v account="${account}" -v kind="${kind}" '
-    $1 ~ "^[[:blank:]]*" kind "_username:[[:blank:]]*$" && $2 == account {
-      if (getline && $1 ~ "^[[:blank:]]*" kind "_password:[[:blank:]]*$") print $2
-      exit
-    }'
-}
 
 authenticated_request() {
   local auth

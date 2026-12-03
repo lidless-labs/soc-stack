@@ -55,7 +55,8 @@ log "configuring Wazuh -> TheHive webhook (vmid=${wazuh_vmid} -> ${thehive_url})
 
 # Push the integration script into the Wazuh LXC
 INTEG_PY="$(mktemp)"
-trap 'rm -f "${INTEG_PY}"' EXIT
+tmp=""
+trap 'rm -f -- "${INTEG_PY}"; if [[ -n "${tmp}" ]]; then rm -f -- "${tmp}"; fi' EXIT
 cat > "${INTEG_PY}" <<PYEOF
 #!/usr/bin/env python3
 """custom-thehive: forward Wazuh alerts to TheHive 5."""
@@ -100,9 +101,9 @@ def main():
 if __name__ == "__main__":
     main()
 PYEOF
-pct push "${wazuh_vmid}" "${INTEG_PY}" /var/ossec/integrations/custom-thehive.py
-pct exec "${wazuh_vmid}" -- chmod 750 /var/ossec/integrations/custom-thehive.py
+pct push "${wazuh_vmid}" "${INTEG_PY}" /var/ossec/integrations/custom-thehive.py --perms 0600
 pct exec "${wazuh_vmid}" -- chown root:wazuh /var/ossec/integrations/custom-thehive.py
+pct exec "${wazuh_vmid}" -- chmod 750 /var/ossec/integrations/custom-thehive.py
 
 # Insert <integration> block into ossec.conf (idempotent)
 if ! pct exec "${wazuh_vmid}" -- grep -q "custom-thehive" /var/ossec/etc/ossec.conf; then
@@ -120,9 +121,9 @@ rm -f "${INTEG_PY}"
 # Mark integration in state
 state_set_file="${SOC_STATE_DIR}/state/wazuh.json"
 if command -v jq >/dev/null 2>&1; then
-  tmp="$(mktemp)"
+  tmp="$(mktemp "${state_set_file}.XXXXXX")"
   jq '.integrations = ((.integrations // []) + [{to: "thehive-cortex", type: "webhook", status: "configured"}] | unique_by(.to + .type))' "${state_set_file}" > "${tmp}"
-  mv "${tmp}" "${state_set_file}"
+  mv -fT -- "${tmp}" "${state_set_file}"
 fi
 
 log "Wazuh -> TheHive webhook configured"

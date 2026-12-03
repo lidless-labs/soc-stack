@@ -122,6 +122,17 @@ mock_agent() {
   printf '%s\n' '{"status":"deployed","lxc":{"vmid":100},"agent_endpoint":"192.0.2.10:1515"}' > "${SOC_STATE_DIR}/state/wazuh.json"
   printf '%s\n' '{"status":"deployed","lxc":{"vmid":101}}' > "${SOC_STATE_DIR}/state/zeek-suricata.json"
   mkdir -p "${BATS_TEST_TMPDIR}/apt"
+  cat > "${BATS_TEST_TMPDIR}/ossec.conf" <<'XML'
+<ossec_config>
+  <client><server>
+    <address>192.0.2.10</address>
+    <port>1514</port>
+  </server></client>
+</ossec_config>
+<ossec_config>
+  <localfile><location>/opt/zeek/logs/current/conn.log</location></localfile>
+</ossec_config>
+XML
   export AGENT_TEST_DIR="${BATS_TEST_TMPDIR}"
   curl() { printf 'fixture signing key\n'; }
   gpg() { cat >/dev/null; }
@@ -152,6 +163,10 @@ mock_agent() {
         [[ "$2" != -Fxq || "${AGENT_STATUS:-connected}" == connected ]]
         ;;
       dpkg-query|apt-mark|systemctl) "$@" ;;
+      python3)
+        [[ "$2 $3" == '- /var/ossec/etc/ossec.conf' ]] || return 79
+        python3 - "${AGENT_TEST_DIR}/ossec.conf" "${@:4}"
+        ;;
       bash)
         shift
         local flags="$1" remote
@@ -223,6 +238,16 @@ run_agent() {
   ! grep -q '^apt-get' "${CALLS}"
 }
 
+@test "Zeek rejects a connected pinned agent configured for a different manager" {
+  mock_agent
+  printf '4.9.2-1' > "${AGENT_TEST_DIR}/package"
+  sed -i 's/192[.]0[.]2[.]10/192.0.2.11/' "${AGENT_TEST_DIR}/ossec.conf"
+  run_agent
+  assert_failure
+  assert_output --partial 'expected 192.0.2.10, found 192.0.2.11'
+  [[ "${output}" != *'Zeek log forwarding configured'* ]]
+}
+
 @test "Zeek reports a preexisting agent at a different version" {
   mock_agent
   printf '4.10.0-1' > "${AGENT_TEST_DIR}/package"
@@ -240,6 +265,7 @@ mock_thehive() {
       push)
         printf '%s\n' "$3" > "${CALLS}"
         stat -c %a "$3" >> "${CALLS}"
+        printf '%s\n' "${*:5}" >> "${CALLS}"
         [[ "${DENY_PUSH:-0}" == 0 ]]
         ;;
       exec) : ;;
@@ -258,6 +284,7 @@ mock_thehive() {
   local path mode
   { read -r path; read -r mode; } < "${CALLS}"
   [[ "${mode}" == 600 ]]
+  grep -Fxq -- "--perms 0600" "${CALLS}"
   [[ "${path}" != "${TMPDIR}/custom-thehive.py" && ! -e "${path}" ]]
 }
 
@@ -269,41 +296,145 @@ mock_thehive() {
   local path mode
   { read -r path; read -r mode; } < "${CALLS}"
   [[ "${mode}" == 600 ]]
+  grep -Fxq -- "--perms 0600" "${CALLS}"
   [[ "${path}" != "${TMPDIR}/custom-thehive.py" && ! -e "${path}" ]]
 }
 
 mock_mcp() {
   printf '%s\n' '{"status":"deployed","lxc":{"vmid":102},"mcp_endpoints":[{"name":"wazuh"}]}' > "${SOC_STATE_DIR}/state/mcp.json"
+  export MCP_EVENTS="${BATS_TEST_TMPDIR}/events"
   pct() {
-    case "$1" in
-      push) cp "$3" "${CALLS}" ;;
-      exec) [[ "$4" != cat ]] ;;
+    case "$1 $2 $3 $4" in
+      'exec 100 -- bash')
+        [[ "$5 $6 $7" == '-s -- --read-api-password' ]] || return 79
+        sed 's|^  cd /root$|  cd "${WAZUH_TEST_DIR}"|' |
+          command bash -s -- --read-api-password
+        ;;
+      'exec 102 -- curl')
+        local header expected
+        IFS= read -r header || return 79
+        expected="$(printf 'wazuh:api-fixture' | base64 -w0)"
+        [[ "${header}" == "Authorization: Basic ${expected}" ]] || return 79
+        [[ "${*: -1}" == https://192.0.2.10:55000/security/user/authenticate ]] || return 79
+        printf 'api-auth\n' >> "${MCP_EVENTS}"
+        [[ "${DENY_API:-0}" == 0 ]] || return 22
+        printf '{"data":{"token":"fixture"},"error":0}\n'
+        ;;
+      'exec 102 -- cat')
+        printf 'WAZUH_PASSWORD=old-fixture\n'
+        ;;
+      'exec 102 -- '*) : ;;
+      'push 102 '*)
+        printf 'push %s %s\n' "$(stat -c %a "$3")" "${*:5}" >> "${MCP_EVENTS}"
+        cp "$3" "${CALLS}"
+        ;;
+      *) return 79 ;;
+    esac
+  }
+  grep() {
+    if [[ "$1" == -v ]]; then
+      # The redirect is open, and grep has yet to write the retained contents.
+      printf 'rewrite %s\n' "$(stat -Lc %a /proc/self/fd/1)" >> "${MCP_EVENTS}"
+    fi
+    command grep "$@"
+  }
+  export -f pct grep
+}
+
+write_mcp_wazuh_state() {
+  cat > "${SOC_STATE_DIR}/state/wazuh.json" <<'JSON'
+{"status":"deployed","lxc":{"vmid":100},"api_url":"https://192.0.2.10:55000","credentials":{"user":"admin","password":"dashboard-fixture"}}
+JSON
+  if [[ "${1:-}" == api ]]; then
+    local updated
+    updated="$(jq '.api_credentials = {user: "wazuh", password: "api-fixture"}' "${SOC_STATE_DIR}/state/wazuh.json")"
+    printf '%s\n' "${updated}" > "${SOC_STATE_DIR}/state/wazuh.json"
+  fi
+}
+
+run_mcp() {
+  run command bash "${REPO_ROOT}/scripts/components/mcp/integrate.sh"
+}
+
+@test "MCP uses private Wazuh environment staging and push under umask 0022 and 0002" {
+  mock_mcp
+  write_mcp_wazuh_state api
+  for mask in 0022 0002; do
+    umask "${mask}"
+    : > "${MCP_EVENTS}"
+    run_mcp
+    assert_success
+    assert_output --partial 'wired wazuh-mcp'
+    grep -Fxq 'WAZUH_USER=wazuh' "${CALLS}"
+    grep -Fxq 'WAZUH_PASSWORD=api-fixture' "${CALLS}"
+    ! grep -Fq 'old-fixture' "${CALLS}"
+    [[ "$(cat "${MCP_EVENTS}")" == $'api-auth\nrewrite 600\npush 600 --perms 0600' ]]
+  done
+}
+
+@test "MCP migrates legacy Wazuh state from the archive and authenticates before pushing" {
+  mock_mcp
+  write_mcp_wazuh_state
+  valid_password_archive
+  run_mcp
+  assert_success
+  assert_output --partial 'wired wazuh-mcp'
+  jq -e '.api_credentials == {user:"wazuh", password:"api-fixture"}
+    and .lxc.vmid == 100 and .credentials.password == "dashboard-fixture"' "${SOC_STATE_DIR}/state/wazuh.json"
+  [[ "$(stat -c %a "${SOC_STATE_DIR}/state/wazuh.json")" == 600 ]]
+  grep -Fxq 'WAZUH_USER=wazuh' "${CALLS}"
+  grep -Fxq 'WAZUH_PASSWORD=api-fixture' "${CALLS}"
+  [[ "$(head -n 1 "${MCP_EVENTS}")" == api-auth ]]
+}
+
+@test "MCP fails legacy Wazuh wiring when the API credential cannot be recovered" {
+  mock_mcp
+  write_mcp_wazuh_state
+  run_mcp
+  assert_failure
+  assert_output --partial 'could not recover Wazuh API credentials'
+  [[ "${output}" != *'wired wazuh-mcp'* && ! -e "${CALLS}" ]]
+}
+
+@test "MCP fails legacy Wazuh wiring without saving credentials when API auth is rejected" {
+  mock_mcp
+  write_mcp_wazuh_state
+  valid_password_archive
+  export DENY_API=1
+  run_mcp
+  assert_failure
+  assert_output --partial 'Wazuh API authentication failed'
+  [[ "${output}" != *'wired wazuh-mcp'* && ! -e "${CALLS}" ]]
+  jq -e 'has("api_credentials") | not' "${SOC_STATE_DIR}/state/wazuh.json"
+}
+
+@test "MCP rechecks saved Wazuh API credentials before wiring" {
+  mock_mcp
+  write_mcp_wazuh_state api
+  export DENY_API=1
+  run_mcp
+  assert_failure
+  assert_output --partial 'Wazuh API authentication failed'
+  [[ "${output}" != *'wired wazuh-mcp'* && ! -e "${CALLS}" ]]
+}
+
+@test "Suricata uses private staging and transfer modes for MISP rules" {
+  printf '%s\n' '{"status":"deployed","lxc":{"vmid":101}}' > "${SOC_STATE_DIR}/state/zeek-suricata.json"
+  printf '%s\n' '{"status":"deployed","url":"http://192.0.2.20","api_key":"fixture-key"}' > "${SOC_STATE_DIR}/state/misp.json"
+  pct() {
+    case "$1 $2 $3 $4" in
+      'exec 101 -- test') return 1 ;;
+      'exec 101 -- '*) : ;;
+      'push 101 '*)
+        printf '%s %s\n' "$(stat -c %a "$3")" "${*:5}" > "${CALLS}"
+        ;;
       *) return 79 ;;
     esac
   }
   export -f pct
-}
-
-@test "MCP gets the verified Wazuh API account instead of the dashboard account" {
-  mock_mcp
-  cat > "${SOC_STATE_DIR}/state/wazuh.json" <<'JSON'
-{"status":"deployed","api_url":"https://192.0.2.10:55000","credentials":{"user":"admin","password":"dashboard-fixture"},"api_credentials":{"user":"wazuh","password":"api-fixture"}}
-JSON
-  run command bash "${REPO_ROOT}/scripts/components/mcp/integrate.sh"
+  run_agent
   assert_success
-  grep -Fxq 'WAZUH_USER=wazuh' "${CALLS}"
-  grep -Fxq 'WAZUH_PASSWORD=api-fixture' "${CALLS}"
-}
-
-@test "MCP still reads the credential from older Wazuh state" {
-  mock_mcp
-  cat > "${SOC_STATE_DIR}/state/wazuh.json" <<'JSON'
-{"status":"deployed","api_url":"https://192.0.2.10:55000","credentials":{"user":"admin","password":"legacy-fixture"}}
-JSON
-  run command bash "${REPO_ROOT}/scripts/components/mcp/integrate.sh"
-  assert_success
-  grep -Fxq 'WAZUH_USER=admin' "${CALLS}"
-  grep -Fxq 'WAZUH_PASSWORD=legacy-fixture' "${CALLS}"
+  [[ "$(cat "${CALLS}")" == '600 --perms 0600' ]]
 }
 
 @test "Wazuh recovers the API credential from the archive on an older install" {
