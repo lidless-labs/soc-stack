@@ -71,8 +71,7 @@ load helpers/load.bash
 
   for script in \
     "${REPO_ROOT}/scripts/components/mcp/deploy.sh" \
-    "${REPO_ROOT}/scripts/components/dashboards/deploy.sh" \
-    "${REPO_ROOT}/scripts/setup/components/dashboards.sh"; do
+    "${REPO_ROOT}/scripts/components/dashboards/deploy.sh"; do
     guard="$(sed -n '/^nodejs_needs_install() {$/,/^}$/p' "${script}")"
     [[ -n "${guard}" ]]
     eval "${guard}"
@@ -116,8 +115,7 @@ load helpers/load.bash
 
   for script in \
     "${REPO_ROOT}/scripts/components/mcp/deploy.sh" \
-    "${REPO_ROOT}/scripts/components/dashboards/deploy.sh" \
-    "${REPO_ROOT}/scripts/setup/components/dashboards.sh"; do
+    "${REPO_ROOT}/scripts/components/dashboards/deploy.sh"; do
     cleanup="$(sed -n '/^cleanup_nodesource_config() {$/,/^}$/p' "${script}")"
     [[ -n "${cleanup}" ]]
     guard="$(sed -n '/^nodejs_needs_install() {$/,/^}$/p' "${script}")"
@@ -163,8 +161,7 @@ load helpers/load.bash
 
   for script in \
     "${REPO_ROOT}/scripts/components/mcp/deploy.sh" \
-    "${REPO_ROOT}/scripts/components/dashboards/deploy.sh" \
-    "${REPO_ROOT}/scripts/setup/components/dashboards.sh"; do
+    "${REPO_ROOT}/scripts/components/dashboards/deploy.sh"; do
     installer="$(sed -n '/^install_nodejs_from_nodesource() {$/,/^}$/p' "${script}")"
     [[ -n "${installer}" ]]
     eval "${installer}"
@@ -204,8 +201,7 @@ load helpers/load.bash
   local script
   for script in \
     "${REPO_ROOT}/scripts/components/mcp/deploy.sh" \
-    "${REPO_ROOT}/scripts/components/dashboards/deploy.sh" \
-    "${REPO_ROOT}/scripts/setup/components/dashboards.sh"; do
+    "${REPO_ROOT}/scripts/components/dashboards/deploy.sh"; do
     [[ "$(grep -c 'NODE_MAJOR_VERSION' "${script}")" -gt 0 ]]
     if grep -Eq 'Node(\.js)?[[:space:]]+(20|22)|nodesource\.com/node_(20|22)\.x|setup_(20|22)\.x' "${script}"; then
       return 1
