@@ -73,10 +73,10 @@ the array is empty.
 
 | Integration status | Meaning |
 | --- | --- |
-| `integrated` | The script successfully applied the wiring. |
-| `skipped` | No wiring was needed, such as when a peer is absent or the connection is already configured. |
-| `degraded` | The component is deployed, but the integration could not complete. |
-| `failed` | A wiring command failed or the installer could not verify container ownership. |
+| `integrated` | Wiring is in place and verified, including a verified connection on a rerun. |
+| `skipped` | The link does not apply or no wiring or connection check is needed. |
+| `degraded` | A prerequisite is missing, a wiring command failed, or a connection check failed. |
+| `failed` | The installer could not verify container ownership or the script exited nonzero without a link failure outcome. |
 
 Each `errors` entry contains `component`, `phase` (`deployment` or
 `integration`), `status`, and `reason`. Integration errors also include

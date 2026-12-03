@@ -88,17 +88,20 @@ Scripts can use saved state from any deployed peer. Source
 Use a stable name and a fixed reason that contains no credentials or command
 output.
 
-- Record `integrated` when the script successfully applies the wiring.
-- Record `skipped` when the link does not apply or is already configured.
-  Verify existing configuration before skipping a write on a rerun.
-- Record `degraded` when a deployed peer is missing required settings or
-  the link is unavailable. Record `failed` when a wiring command fails.
+- Record `integrated` when the wiring is in place and verified. A rerun can
+  verify an existing connection without rewriting its configuration.
+- Record `skipped` when the link does not apply or no wiring or connection
+  check is needed.
+- Record `degraded` when required settings are missing, a wiring command
+  fails, or a connection check fails. A rejected Cortex configuration is
+  one example.
 
 Continue with independent links after a failure. Exit 0 when every link
 was integrated or skipped. Exit nonzero if any link failed or degraded.
-The installer records `failed` when a script exits nonzero without a failure
-outcome. It returns exit 4 when deployment succeeds and an integration fails
-or degrades. A mix of successful and failed deployments returns exit 5.
+The installer records `failed` when it cannot verify container ownership or a
+script exits nonzero without a link failure outcome. It returns exit 4 when
+deployment succeeds and an integration fails or degrades. A mix of successful
+and failed deployments returns exit 5.
 
 ## destroy.sh (runs on the Proxmox host)
 

@@ -476,7 +476,8 @@ RAPID7_URL='https://192.0.2.1'
 RAPID7_API_KEY="fixture-${PROVIDER_SUFFIX}=key"
 SOPHOS_CLIENT_SECRET=wrong-provider
 EOF_RAPID7
-  printf '%s' "SOPHOS_CLIENT_ID='fixture-id'" > "${MCP_FIXTURE}/credentials/sophos.env"
+  printf '%s\n' "SOPHOS_CLIENT_ID='fixture-id'" "SOPHOS_CLIENT_SECRET='literal-fixture'" \
+    > "${MCP_FIXTURE}/credentials/sophos.env"
 
   run env PROVIDER_SUFFIX=expanded SOPHOS_CLIENT_SECRET=ambient bash "${MCP_FIXTURE}/scripts/integrate.sh"
   assert_success
@@ -485,7 +486,7 @@ RAPID7_URL="https://192.0.2.1"
 RAPID7_API_KEY="fixture-\${PROVIDER_SUFFIX}=key"
 EOF_EXPECTED
   cmp "${MCP_FIXTURE}/expected-rapid7.env" "${MCP_FIXTURE}/env/rapid7.env"
-  [[ "$(cat "${MCP_FIXTURE}/env/sophos.env")" == $'SOPHOS_CLIENT_ID="fixture-id"\nSOPHOS_CLIENT_SECRET=""' ]]
+  [[ "$(cat "${MCP_FIXTURE}/env/sophos.env")" == $'SOPHOS_CLIENT_ID="fixture-id"\nSOPHOS_CLIENT_SECRET="literal-fixture"' ]]
 }
 
 @test "provider env wiring preserves literal special characters with LF and CRLF" {
@@ -531,4 +532,73 @@ EOF_EXPECTED
   run bash "${MCP_FIXTURE}/scripts/integrate.sh"
   [[ ! -e "${marker}" ]]
   ! grep -q '^UNUSED_KEY=' "${MCP_FIXTURE}/env/rapid7.env"
+}
+
+# Exercise installer exit status with the real MCP script and isolated provider files.
+run_provider_install() {
+  export SOC_TEST_MODE=1
+  source "${REPO_ROOT}/scripts/install.sh"
+  parse_args --state-dir "${SOC_STATE_DIR}" --log-file "${SOC_LOG_FILE}"
+  source_libs
+  source_libs() { :; }
+  check_root() { :; }
+  check_proxmox_version() { :; }
+  bootstrap_deps() { :; }
+  check_deps() { :; }
+  check_bridge() { :; }
+  check_storage() { :; }
+  check_static_address_conflicts() { :; }
+  deploy_one() { :; }
+  lxc_has_tag() { [[ "$1 $2" == '9999 soc-stack-fixture' ]]; }
+
+  COMPONENTS_DIR="${MCP_FIXTURE}/components"
+  mkdir -p "${COMPONENTS_DIR}/mcp"
+  printf '#!/usr/bin/env bash\nexec bash %q\n' "${MCP_FIXTURE}/scripts/integrate.sh" \
+    > "${COMPONENTS_DIR}/mcp/integrate.sh"
+  chmod +x "${COMPONENTS_DIR}/mcp/integrate.sh"
+  run main --non-interactive --components mcp --storage local \
+    --state-dir "${SOC_STATE_DIR}" --log-file "${SOC_LOG_FILE}" \
+    --json-out "${BATS_TEST_TMPDIR}/result.json" --mcp-config-out "${BATS_TEST_TMPDIR}/mcp.json" \
+    --navigator-out "${BATS_TEST_TMPDIR}/navigator.json"
+}
+
+prepare_provider_integration() {
+  local provider="$1"
+  make_mcp_fixture
+  mkdir -p "${MCP_FIXTURE}/env"
+  jq -n --arg name "${provider}" '{
+    status:"deployed", lxc:{vmid:9999,owner_tag:"soc-stack-fixture"},
+    mcp_endpoints:[{$name,url:"https://192.0.2.1",token:"fixture"}]
+  }' > "${SOC_STATE_DIR}/state/mcp.json"
+}
+
+assert_provider_degraded() {
+  local provider="$1" missing="$2"
+  assert_failure 4
+  jq -e --arg name "${provider}-mcp" --arg reason "Missing required provider settings (${missing})" '
+    any(.errors[]; .phase == "integration" and .name == $name and .status == "degraded" and .reason == $reason)
+  ' "${BATS_TEST_TMPDIR}/result.json"
+  [[ ! -e "${MCP_FIXTURE}/env/${provider}.env" && ! -e "${MCP_CALLS}" ]]
+}
+
+@test "Rapid7 reports a missing API key without writing or restarting" {
+  prepare_provider_integration rapid7
+  printf '%s\n' 'RAPID7_URL=https://192.0.2.1' > "${MCP_FIXTURE}/credentials/rapid7.env"
+  export RAPID7_API_KEY=ambient
+
+  run_provider_install
+  assert_provider_degraded rapid7 RAPID7_API_KEY
+}
+
+@test "Sophos reports blank and absent required credentials without writing or restarting" {
+  prepare_provider_integration sophos
+  printf '%s\n' 'SOPHOS_CLIENT_ID=fixture' 'SOPHOS_CLIENT_SECRET=" "' \
+    > "${MCP_FIXTURE}/credentials/sophos.env"
+
+  run_provider_install
+  assert_provider_degraded sophos SOPHOS_CLIENT_SECRET
+
+  rm "${MCP_FIXTURE}/credentials/sophos.env"
+  run_provider_install
+  assert_provider_degraded sophos 'SOPHOS_CLIENT_ID SOPHOS_CLIENT_SECRET'
 }

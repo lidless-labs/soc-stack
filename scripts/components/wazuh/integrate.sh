@@ -41,15 +41,22 @@ fi
 # Both values are interpolated into a heredoc and a sed expression below;
 # reject anything outside the charset our own deploys produce.
 if [[ ! "${thehive_url}" =~ ^https?://[A-Za-z0-9_.:-]+(/[A-Za-z0-9_./-]*)?$ ]]; then
-  log "TheHive URL has unexpected characters, refusing to wire: ${thehive_url}"
+  record_integration wazuh degraded "TheHive URL has unexpected characters" wazuh-thehive-webhook
   exit 1
 fi
 if [[ ! "${thehive_key}" =~ ^[A-Za-z0-9_+=./-]+$ ]]; then
-  log "TheHive API key has unexpected characters, refusing to wire"
+  record_integration wazuh degraded "TheHive API key has unexpected characters" wazuh-thehive-webhook
   exit 1
 fi
 
 log "configuring Wazuh -> TheHive webhook (vmid=${wazuh_vmid} -> ${thehive_url})"
+
+apply_webhook() {
+  if ! pct "$@"; then
+    record_integration wazuh degraded "Could not configure the TheHive webhook" wazuh-thehive-webhook
+    return 1
+  fi
+}
 
 # Push the integration script into the Wazuh LXC
 INTEG_PY="$(mktemp)"
@@ -99,20 +106,20 @@ def main():
 if __name__ == "__main__":
     main()
 PYEOF
-pct push "${wazuh_vmid}" "${INTEG_PY}" /var/ossec/integrations/custom-thehive.py --perms 0600
-pct exec "${wazuh_vmid}" -- chown root:wazuh /var/ossec/integrations/custom-thehive.py
-pct exec "${wazuh_vmid}" -- chmod 750 /var/ossec/integrations/custom-thehive.py
+apply_webhook push "${wazuh_vmid}" "${INTEG_PY}" /var/ossec/integrations/custom-thehive.py --perms 0600
+apply_webhook exec "${wazuh_vmid}" -- chown root:wazuh /var/ossec/integrations/custom-thehive.py
+apply_webhook exec "${wazuh_vmid}" -- chmod 750 /var/ossec/integrations/custom-thehive.py
 
 # Insert <integration> block into ossec.conf (idempotent)
 if ! pct exec "${wazuh_vmid}" -- grep -q "custom-thehive" /var/ossec/etc/ossec.conf; then
-  pct exec "${wazuh_vmid}" -- bash -c "sed -i '/<\/ossec_config>/i\\
+  apply_webhook exec "${wazuh_vmid}" -- bash -c "sed -i '/<\/ossec_config>/i\\
   <integration>\\
     <name>custom-thehive</name>\\
     <hook_url>${thehive_url}</hook_url>\\
     <level>8</level>\\
     <alert_format>json</alert_format>\\
   </integration>' /var/ossec/etc/ossec.conf"
-  pct exec "${wazuh_vmid}" -- systemctl restart wazuh-manager
+  apply_webhook exec "${wazuh_vmid}" -- systemctl restart wazuh-manager
 fi
 rm -f "${INTEG_PY}"
 

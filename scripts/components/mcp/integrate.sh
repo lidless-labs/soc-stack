@@ -67,7 +67,7 @@ wire_env() {
     log "wired ${server}-mcp"
     record_mcp "${server}" integrated "MCP server environment configured"
   else
-    record_mcp "${server}" failed "Could not apply the MCP server environment"
+    record_mcp "${server}" degraded "Could not apply the MCP server environment"
   fi
 }
 
@@ -109,7 +109,7 @@ wire_wazuh() {
       "${url%/}/security/user/authenticate" |
     jq -e '.error == 0 and ((.data.token // "") | length > 0)' >/dev/null 2>&1; then
     log "Wazuh API authentication failed from the MCP LXC"
-    record_mcp wazuh failed "Wazuh API authentication failed from the MCP LXC"
+    record_mcp wazuh degraded "Wazuh API authentication failed from the MCP LXC"
     return
   fi
   if (( migrate )); then
@@ -154,36 +154,41 @@ wire_log_peer() {
 wire_provider_env() {
   local server="$1" first_key="$2" second_key="$3"
   local file="/etc/soc-stack/${server}.env"
-  if [[ ! -f "${file}" ]]; then
-    record_mcp "${server}" skipped "Provider environment file is absent"
-    return
-  fi
-
   local line key value
   local -A values=()
-  local -a assignments=()
-  while IFS= read -r line || [[ -n "${line}" ]]; do
-    line="${line%$'\r'}"
-    [[ "${line}" =~ ^([A-Z_][A-Z0-9_]*)=(.*)$ ]] || continue
-    key="${BASH_REMATCH[1]}"
-    [[ "${key}" == "${first_key}" || "${key}" == "${second_key}" ]] || continue
-    value="${BASH_REMATCH[2]}"
-    if [[ "${value}" == \'*\' || "${value}" == \"*\" ]]; then
-      value="${value:1:-1}"
-    fi
-    values["${key}"]="${value}"
-  done < "${file}"
+  local -a assignments=() missing=()
+  if [[ -f "${file}" && -r "${file}" ]]; then
+    while IFS= read -r line || [[ -n "${line}" ]]; do
+      line="${line%$'\r'}"
+      [[ "${line}" =~ ^([A-Z_][A-Z0-9_]*)=(.*)$ ]] || continue
+      key="${BASH_REMATCH[1]}"
+      [[ "${key}" == "${first_key}" || "${key}" == "${second_key}" ]] || continue
+      value="${BASH_REMATCH[2]}"
+      if [[ "${value}" == \'*\' || "${value}" == \"*\" ]]; then
+        value="${value:1:-1}"
+      fi
+      values["${key}"]="${value}"
+    done < "${file}"
+  fi
 
   # EnvironmentFile double quotes preserve whitespace. Escape its special
   # characters so systemd reads the same value that was parsed from the provider file.
   for key in "${first_key}" "${second_key}"; do
     value="${values[${key}]-}"
+    if [[ "${value}" != *[![:space:]]* ]]; then
+      missing+=("${key}")
+      continue
+    fi
     value="${value//\\/\\\\}"
     value="${value//\"/\\\"}"
     value="${value//\$/\\\$}"
     value="${value//\`/\\\`}"
     assignments+=("${key}=\"${value}\"")
   done
+  if (( ${#missing[@]} )); then
+    record_mcp "${server}" degraded "Missing required provider settings (${missing[*]})"
+    return
+  fi
   wire_env "${server}" "${assignments[@]}"
 }
 

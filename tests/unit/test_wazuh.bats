@@ -186,6 +186,13 @@ XML
         fi
         ;;
       /var/ossec/bin/wazuh-control) printf 'wazuh-agentd is running...\n' ;;
+      ss)
+        [[ "$*" == 'ss -Htnp state established dst 192.0.2.10 and dport = :1514' ]] || return 79
+        printf 'socket checked\n' >> "${CALLS}"
+        if [[ "${AGENT_PEER:-expected}" == expected ]]; then
+          printf '0 0 192.0.2.11:45678 192.0.2.10:1514 users:(("wazuh-agentd",pid=123,fd=4))\n'
+        fi
+        ;;
       *) return 79 ;;
     esac
   }
@@ -236,6 +243,33 @@ run_agent() {
   assert_success
   grep -Fxq 'systemctl enable --now wazuh-agent' "${CALLS}"
   ! grep -q '^apt-get' "${CALLS}"
+}
+
+@test "Zeek rerun reports integrated after verifying the existing agent connection" {
+  mock_agent
+  printf '4.9.2-1' > "${AGENT_TEST_DIR}/package"
+  cp "${AGENT_TEST_DIR}/ossec.conf" "${AGENT_TEST_DIR}/original.conf"
+
+  run_agent
+  assert_success
+  grep -Fxq 'socket checked' "${CALLS}"
+  ! grep -Eq '^apt-get|^systemctl restart' "${CALLS}"
+  cmp "${AGENT_TEST_DIR}/ossec.conf" "${AGENT_TEST_DIR}/original.conf"
+  jq -e '.integration.outcomes["zeek-wazuh-agent-forward"].status == "integrated"' \
+    "${SOC_STATE_DIR}/state/zeek-suricata.json"
+}
+
+@test "Zeek rerun degrades when the connected agent has no socket to the expected manager" {
+  mock_agent
+  printf '4.9.2-1' > "${AGENT_TEST_DIR}/package"
+  export AGENT_PEER=other
+
+  run_agent
+  assert_failure 1
+  grep -Fxq 'socket checked' "${CALLS}"
+  ! grep -Eq '^apt-get|^systemctl restart' "${CALLS}"
+  jq -e '.integration.outcomes["zeek-wazuh-agent-forward"].status == "degraded"' \
+    "${SOC_STATE_DIR}/state/zeek-suricata.json"
 }
 
 @test "Zeek rejects a connected pinned agent configured for a different manager" {
@@ -296,6 +330,8 @@ mock_thehive() {
   [[ "${mode}" == 600 ]]
   grep -Fxq -- "--perms 0600" "${CALLS}"
   [[ "${path}" != "${TMPDIR}/custom-thehive.py" && ! -e "${path}" ]]
+  jq -e '.integration.outcomes["wazuh-thehive-webhook"].status == "degraded"' \
+    "${SOC_STATE_DIR}/state/wazuh.json"
 }
 
 mock_mcp() {

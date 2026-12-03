@@ -153,15 +153,19 @@ PYTHON
   fi
 
   # Enrollment and the first connection update can lag behind systemd startup.
+  # The state file shows acknowledgement, but it does not identify the peer.
+  # Agent traffic uses 1514/TCP. The saved endpoint is for enrollment on 1515.
   for ((attempt = 1; attempt <= 30; attempt++)); do
     if pct exec "${vmid}" -- /var/ossec/bin/wazuh-control status |
         grep -Fx 'wazuh-agentd is running...' >/dev/null &&
-        pct exec "${vmid}" -- grep -Fxq "status='connected'" /var/ossec/var/run/wazuh-agentd.state; then
+        pct exec "${vmid}" -- grep -Fxq "status='connected'" /var/ossec/var/run/wazuh-agentd.state &&
+        pct exec "${vmid}" -- ss -Htnp state established dst "${wazuh_mgr}" and dport = :1514 |
+        grep -F '("wazuh-agentd",' >/dev/null; then
       log "Zeek log forwarding configured and Wazuh agent connected"
       break
     fi
     if ((attempt == 30)); then
-      log "Wazuh agent did not connect"
+      log "Wazuh agent did not connect to the expected manager"
       return 1
     fi
     sleep 2
@@ -176,7 +180,7 @@ else
   if [[ -z "${misp_url}" || -z "${misp_key}" ]]; then
     record_integration zeek-suricata degraded "MISP connection settings are missing" misp-suricata-rule-feed
   elif ! wire_misp_feed "${misp_url}" "${misp_key}"; then
-    record_integration zeek-suricata failed "Could not configure the Suricata MISP feed" misp-suricata-rule-feed
+    record_integration zeek-suricata degraded "Could not configure the Suricata MISP feed" misp-suricata-rule-feed
   fi
 fi
 
@@ -190,7 +194,7 @@ else
   elif wire_wazuh_agent "${wazuh_mgr}"; then
     record_integration zeek-suricata integrated "Wazuh agent connected and Zeek forwarding configured" zeek-wazuh-agent-forward
   else
-    record_integration zeek-suricata failed "Could not configure Zeek forwarding to Wazuh" zeek-wazuh-agent-forward
+    record_integration zeek-suricata degraded "Could not configure or verify Zeek forwarding to Wazuh" zeek-wazuh-agent-forward
   fi
 fi
 
