@@ -485,7 +485,7 @@ plan_dependency_warnings() {
   fi
   if selection_has dashboards "${selected[@]}"; then
     component_available_after_plan zeek-suricata "${selected[@]}" || \
-      record_warning "dashboards selected without zeek-suricata; Bro Hunter will start without live Zeek logs"
+      record_warning "dashboards selected without zeek-suricata; Vervet will start without live Zeek logs"
   fi
   if selection_has wazuh "${selected[@]}"; then
     component_available_after_plan thehive-cortex "${selected[@]}" || \
