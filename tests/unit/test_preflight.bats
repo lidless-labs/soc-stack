@@ -50,6 +50,17 @@ EOF
   assert_success
 }
 
+@test "check_proxmox_version accepts 9.x" {
+  cat > "${BATS_TEST_TMPDIR}/pveversion" <<'EOF'
+#!/usr/bin/env bash
+echo "pve-manager/9.0.3/abc123"
+EOF
+  chmod +x "${BATS_TEST_TMPDIR}/pveversion"
+  PATH="${BATS_TEST_TMPDIR}:${PATH}" run check_proxmox_version
+  assert_success
+  assert_output --partial "Proxmox VE 9.0 detected"
+}
+
 @test "check_proxmox_version rejects 6.x" {
   cat > "${BATS_TEST_TMPDIR}/pveversion" <<'EOF'
 #!/usr/bin/env bash
@@ -58,6 +69,7 @@ EOF
   chmod +x "${BATS_TEST_TMPDIR}/pveversion"
   PATH="${BATS_TEST_TMPDIR}:${PATH}" run check_proxmox_version
   [[ "$status" -ne 0 ]]
+  assert_output --partial "requires Proxmox VE 7 or later"
 }
 
 @test "bootstrap_deps no-ops when all deps present" {
