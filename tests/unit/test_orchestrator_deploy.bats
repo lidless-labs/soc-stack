@@ -599,3 +599,53 @@ JSON
   assert_failure
   assert_output --partial 'unknown flag'
 }
+
+seed_legacy_misp() {
+  COMPONENTS_KNOWN=(wazuh thehive-cortex misp zeek-suricata dashboards mcp)
+  COMPONENTS_DIR="${REPO_ROOT}/scripts/components"
+  state_set misp status deployed
+  state_set misp lxc.vmid 6900
+  state_set misp lxc.ip 192.0.2.10
+  mkdir -p "${SOC_SECRETS_DIR}"
+  printf 'fixture\n' > "${SOC_SECRETS_DIR}/misp-lxc-root.txt"
+  chmod 600 "${SOC_SECRETS_DIR}/misp-lxc-root.txt"
+  printf 'hostname: s3-misp\nnet0: name=eth0,bridge=vmbr0,ip=192.0.2.10/24\n' > "${BATS_TEST_TMPDIR}/guests/6900"
+}
+
+@test "upgrade networking rejects a Wazuh address held by an unselected legacy MISP" {
+  seed_legacy_misp
+  local selection
+  for selection in wazuh,misp wazuh; do
+    run run_install --components "${selection}" --ip-mode static --ip-range 192.0.2.10/24 \
+      --gateway 192.0.2.1 --dry-run
+    assert_failure 1
+    assert_output --partial 'wazuh: static address 192.0.2.10 is already held by misp'
+    refute_output --partial 'pct create'
+  done
+  [[ "$(state_get misp lxc.ip)" == 192.0.2.10 ]]
+}
+
+@test "upgrade networking permits a noncolliding plan and retains the existing address on rerun" {
+  seed_legacy_misp
+  run run_install --components misp,wazuh --ip-mode static --ip-range 192.0.2.20/24 \
+    --gateway 192.0.2.1 --dry-run
+  assert_success
+  assert_output --partial 'misp already deployed'
+  assert_output --partial 'ip=192.0.2.20/24'
+  [[ "$(state_get misp lxc.ip)" == 192.0.2.10 ]]
+  [[ "$(grep -c '^create ' "${PCT_CALLS}")" == 0 ]]
+}
+
+@test "upgrade networking treats the configured IP as authoritative and respects VLANs" {
+  seed_legacy_misp
+  state_set misp lxc.ip 192.0.2.80
+  run run_install --components wazuh --ip-mode static --ip-range 192.0.2.10/24 \
+    --gateway 192.0.2.1 --dry-run
+  assert_failure 1
+  assert_output --partial 'wazuh: static address 192.0.2.10 is already held by misp'
+
+  run run_install --components wazuh --ip-mode static --ip-range 192.0.2.10/24 \
+    --gateway 192.0.2.1 --vlan 120 --dry-run
+  assert_success
+  assert_output --partial 'ip=192.0.2.10/24,gw=192.0.2.1,tag=120'
+}

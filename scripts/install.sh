@@ -176,6 +176,15 @@ validation_error() {
   printf '%s\n' "$*" >&2
 }
 
+validate_vlan_tag() {
+  local tag="$1"
+  [[ -z "${tag}" ]] && return 0
+  if [[ ! "${tag}" =~ ^[0-9]{1,4}$ ]] || (( 10#${tag} < 1 || 10#${tag} > 4094 )); then
+    validation_error "invalid vlan tag: ${tag}"
+    return 1
+  fi
+}
+
 validate_options() {
   if [[ -n "${OPT_CI_TAG}" && ! "${OPT_CI_TAG}" =~ ^soc-stack-ci-[a-z0-9-]+$ ]]; then
     validation_error "invalid CI ownership tag"
@@ -191,9 +200,18 @@ validate_options() {
     *) validation_error "invalid ip mode: ${OPT_IP_MODE}"; return 1 ;;
   esac
 
-  if [[ -z "${OPT_MANIFEST}" && "${OPT_IP_MODE}" == "static" && -z "${OPT_IP_RANGE}" ]]; then
-    validation_error "--ip-range is required when --ip-mode=static"
-    return 1
+  if [[ -z "${OPT_MANIFEST}" ]]; then
+    validate_vlan_tag "${OPT_VLAN}" || return 1
+    if [[ "${OPT_IP_MODE}" == "static" ]]; then
+      if [[ -z "${OPT_IP_RANGE}" ]]; then
+        validation_error "--ip-range is required when --ip-mode=static"
+        return 1
+      fi
+      if [[ ! "${OPT_IP_RANGE}" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$ ]]; then
+        validation_error "invalid ip range: ${OPT_IP_RANGE}"
+        return 1
+      fi
+    fi
   fi
 
   if [[ ! "${OPT_VMID_START}" =~ ^[0-9]+$ ]]; then
@@ -370,12 +388,7 @@ validate_manifest_values() {
     printf 'invalid vmid_start: %s\n' "${vmid_start}" >&2
     return 1
   fi
-  if [[ -n "${vlan}" ]]; then
-    if [[ ! "${vlan}" =~ ^[0-9]{1,4}$ ]] || (( 10#${vlan} < 1 || 10#${vlan} > 4094 )); then
-      printf 'invalid vlan tag: %s\n' "${vlan}" >&2
-      return 1
-    fi
-  fi
+  validate_vlan_tag "${vlan}"
 }
 
 # build_manifest
@@ -629,6 +642,85 @@ record_component_lxc() {
   fi
   clear_state ".${component}-lxc-intent" || return 1
   rm -f -- "${staged_root}"
+}
+
+# Check configured addresses before any new guest can be created. Include
+# unselected and partially deployed components since they may still own an IP.
+check_static_address_conflicts() {
+  local manifest="$1" bridge="$2"
+  shift 2
+  local -n offsets="$1"
+  shift
+  local ip_mode ip_range vlan
+  ip_mode="$(jq -r '.network.ip_mode' <<< "${manifest}")" || return 1
+  [[ "${ip_mode}" == "static" ]] || return 0
+  ip_range="$(jq -r '.network.ip_range' <<< "${manifest}")" || return 1
+  vlan="$(jq -r '.network.vlan // empty' <<< "${manifest}")" || return 1
+  if [[ -n "${vlan}" ]]; then vlan="$((10#${vlan}))"; fi
+
+  local -A existing=() address_owner=()
+  local component vmid config containers net0 option guest_bridge guest_vlan address
+  local -a net_options
+  for component in "${COMPONENTS_KNOWN[@]}"; do
+    address="$(state_get "${component}" lxc.ip)" || return 1
+    vmid="$(state_get "${component}" lxc.vmid)" || return 1
+    if [[ -e "$(state_file ".${component}-lxc-intent")" ]]; then
+      vmid="$(state_get ".${component}-lxc-intent" vmid)" || return 1
+    fi
+
+    if [[ -n "${vmid}" ]]; then
+      if [[ ! "${vmid}" =~ ^[1-9][0-9]*$ ]]; then
+        msg_error "${component}: invalid recorded LXC ID"
+        return 1
+      fi
+      if ! config="$(pct config "${vmid}" 2>/dev/null)"; then
+        if [[ ! -v containers ]]; then containers="$(pct list)" || return 1; fi
+        if awk -v vmid="${vmid}" '$1 == vmid { found = 1 } END { exit !found }' <<< "${containers}"; then
+          msg_error "${component}: cannot check the network configuration of recorded LXC ${vmid}"
+          return 1
+        fi
+        continue
+      fi
+      existing["${component}"]=1
+
+      net0="$(awk '/^net0: / { sub(/^net0: /, ""); print; exit }' <<< "${config}")"
+      if [[ -n "${net0}" ]]; then
+        guest_bridge="" guest_vlan=""
+        IFS=, read -r -a net_options <<< "${net0}"
+        for option in "${net_options[@]}"; do
+          case "${option}" in
+            bridge=*) guest_bridge="${option#bridge=}" ;;
+            tag=*) guest_vlan="${option#tag=}" ;;
+            ip=*)
+              # DHCP leases have no fixed address in the config. Use the
+              # recorded address in that case.
+              if [[ "${option}" != ip=dhcp ]]; then address="${option#ip=}"; fi
+              ;;
+          esac
+        done
+        [[ "${guest_bridge}" == "${bridge}" && "${guest_vlan}" == "${vlan}" ]] || continue
+      fi
+    fi
+    address="${address%/*}"
+    if [[ -n "${address}" ]]; then address_owner["${address}"]="${component}"; fi
+  done
+
+  local owner
+  for component in "$@"; do
+    # Existing and skipped guests retain their network configuration.
+    [[ -z "${existing[${component}]:-}" ]] || continue
+    if [[ "${OPT_FORCE}" != "1" && ! -e "$(state_file ".${component}-lxc-intent")" ]] &&
+       is_completed "${component}"; then
+      continue
+    fi
+    address="$(allocate_ip "${ip_range}" "${offsets[${component}]}")" || return 1
+    address="${address%/*}"
+    owner="${address_owner[${address}]:-}"
+    if [[ -n "${owner}" && "${owner}" != "${component}" ]]; then
+      msg_error "${component}: static address ${address} is already held by ${owner}; choose a non-overlapping static range"
+      return 1
+    fi
+  done
 }
 
 # create_component_lxc <component> <vmid> <manifest> <index> <preset> <template cache variable>
@@ -1075,15 +1167,17 @@ main() (
     [[ -n "${line}" ]] && components_arr+=("${line}")
   done < <(jq -r '.components[]' <<< "${manifest}")
 
-  msg_info "deploy plan: ${components_arr[*]}"
-  plan_dependency_warnings "${components_arr[@]}"
-
   local component template
   local component_index
   local -A component_offsets=()
   for component_index in "${!COMPONENTS_KNOWN[@]}"; do
     component_offsets["${COMPONENTS_KNOWN[component_index]}"]="${component_index}"
   done
+  check_static_address_conflicts "${manifest}" "${bridge}" component_offsets "${components_arr[@]}" || return 1
+
+  msg_info "deploy plan: ${components_arr[*]}"
+  plan_dependency_warnings "${components_arr[@]}"
+
   local deploy_failures=0
   local deploy_successes=0
   for component in "${components_arr[@]}"; do

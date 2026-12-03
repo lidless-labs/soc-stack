@@ -181,3 +181,18 @@ write_manifest() {
   assert_line --partial 'storage'
   [[ ! -e "${TEMPLATE_CALLS}" ]]
 }
+
+@test "upgrade networking rejects malformed flag CIDR and VLAN before checking root" {
+  export _SOC_EUID=1000
+  run run_install --dry-run --ip-mode static --ip-range invalid
+  assert_failure 2
+  assert_output --partial 'invalid ip range'
+
+  run run_install --dry-run --vlan=4095
+  assert_failure 2
+  assert_output --partial 'invalid vlan tag'
+
+  run run_install --dry-run --vlan=120
+  assert_failure 1
+  assert_output --partial 'must run as root'
+}
