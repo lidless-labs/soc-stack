@@ -15,18 +15,22 @@ mcp_status="$(jq -r '.status // empty' "${MCP_STATE}")"
 # shellcheck source=scripts/components/mcp/servers.lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/servers.lib.sh"
 mcp_load_deployed_servers "${MCP_STATE}"
+# shellcheck source=/dev/null
+source "${BASH_SOURCE[0]%/*}/../../lib/json-out.sh"
 
 mcp_vmid="$(jq -r '.lxc.vmid // empty' "${MCP_STATE}")"
-[[ -n "${mcp_vmid}" ]] || { log "mcp has no VMID"; exit 0; }
+if [[ -z "${mcp_vmid}" ]]; then
+  record_integration mcp degraded "MCP container ID is missing"
+  exit 1
+fi
 
 write_env() (
   local server="$1"; shift
-  mcp_server_selected "${server}" || return 0
   # remaining args are KEY=value pairs
   local env_file="/etc/soc-mcp/${server}.env"
   local tmp
   umask 0077
-  tmp="$(mktemp)"
+  tmp="$(mktemp)" || return 1
   trap 'rm -f -- "${tmp}" "${tmp}.new"' EXIT
   pct exec "${mcp_vmid}" -- cat "${env_file}" > "${tmp}" 2>/dev/null || true
   # Rebuild line-by-line instead of sed: credential values must never be
@@ -36,11 +40,11 @@ write_env() (
     key="${kv%%=*}"
     if grep -q "^${key}=" "${tmp}"; then
       grep -v "^${key}=" "${tmp}" > "${tmp}.new" || [[ $? -eq 1 ]] || return 1
-      mv -- "${tmp}.new" "${tmp}"
+      mv -- "${tmp}.new" "${tmp}" || return 1
     fi
-    printf '%s\n' "${kv}" >> "${tmp}"
+    printf '%s\n' "${kv}" >> "${tmp}" || return 1
   done
-  pct push "${mcp_vmid}" "${tmp}" "${env_file}" --perms 0600
+  pct push "${mcp_vmid}" "${tmp}" "${env_file}" --perms 0600 || return 1
   pct exec "${mcp_vmid}" -- systemctl restart "soc-mcp-${server}.service"
 )
 
@@ -53,12 +57,34 @@ save_wazuh_api_credentials() (
   mv -fT -- "${tmp}" "${state}"
 )
 
-# --- wazuh ---
-ws="${SOC_STATE_DIR}/state/wazuh.json"
-if mcp_server_selected wazuh && [[ -f "${ws}" && "$(jq -r '.status' "${ws}")" == "deployed" ]]; then
-  url="$(jq -r '.api_url // empty' "${ws}")"
-  wazuh_user="$(jq -r '.api_credentials.user // empty' "${ws}")"
-  pw="$(jq -r '.api_credentials.password // empty' "${ws}")"
+record_mcp() {
+  record_integration mcp "$2" "$3" "$1-mcp"
+}
+
+wire_env() {
+  local server="$1"; shift
+  if write_env "${server}" "$@"; then
+    log "wired ${server}-mcp"
+    record_mcp "${server}" integrated "MCP server environment configured"
+  else
+    record_mcp "${server}" degraded "Could not apply the MCP server environment"
+  fi
+}
+
+wire_wazuh() {
+  local ws url wazuh_user pw migrate wazuh_vmid wazuh_deploy auth
+  ws="$(state_file wazuh)"
+  if [[ "$(state_get wazuh status)" != deployed ]]; then
+    record_mcp wazuh skipped "Wazuh is not deployed"
+    return
+  fi
+  url="$(state_get wazuh api_url)"
+  if [[ -z "${url}" ]]; then
+    record_mcp wazuh degraded "Wazuh API endpoint is missing"
+    return
+  fi
+  wazuh_user="$(state_get wazuh api_credentials.user)"
+  pw="$(state_get wazuh api_credentials.password)"
   migrate=0
   if [[ -z "${wazuh_user}" || -z "${pw}" ]]; then
     wazuh_vmid="$(jq -r '.lxc.vmid // empty' "${ws}")"
@@ -67,7 +93,8 @@ if mcp_server_selected wazuh && [[ -f "${ws}" && "$(jq -r '.status' "${ws}")" ==
        ! pw="$(pct exec "${wazuh_vmid}" -- bash -s -- --read-api-password < "${wazuh_deploy}" 2>/dev/null)" ||
        [[ -z "${pw}" ]]; then
       log "could not recover Wazuh API credentials from the existing Wazuh LXC"
-      exit 1
+      record_mcp wazuh degraded "Wazuh API credentials are unavailable"
+      return
     fi
     wazuh_user=wazuh
     migrate=1
@@ -76,101 +103,110 @@ if mcp_server_selected wazuh && [[ -f "${ws}" && "$(jq -r '.status' "${ws}")" ==
   # Authenticate from the MCP LXC. Pass the authorization header on stdin
   # and discard the response token after checking it.
   auth="$(printf '%s' "${wazuh_user}:${pw}" | base64 -w0)"
-  if [[ -z "${url}" ]] || ! printf 'Authorization: Basic %s\n' "${auth}" |
+  if ! printf 'Authorization: Basic %s\n' "${auth}" |
     pct exec "${mcp_vmid}" -- curl -q --fail --silent --insecure --noproxy '*' \
       --connect-timeout 3 --max-time 8 --header @- --request POST \
       "${url%/}/security/user/authenticate" |
     jq -e '.error == 0 and ((.data.token // "") | length > 0)' >/dev/null 2>&1; then
     log "Wazuh API authentication failed from the MCP LXC"
-    exit 1
+    record_mcp wazuh degraded "Wazuh API authentication failed from the MCP LXC"
+    return
   fi
   if (( migrate )); then
     printf '%s' "${pw}" | save_wazuh_api_credentials "${ws}" "${wazuh_user}"
   fi
-  write_env wazuh "WAZUH_URL=${url}" "WAZUH_USER=${wazuh_user}" "WAZUH_PASSWORD=${pw}"
-  unset auth pw
-  log "wired wazuh-mcp"
-fi
+  wire_env wazuh "WAZUH_URL=${url}" "WAZUH_USER=${wazuh_user}" "WAZUH_PASSWORD=${pw}"
+}
 
-# --- thehive + cortex ---
-ts="${SOC_STATE_DIR}/state/thehive-cortex.json"
-if [[ -f "${ts}" ]] && [[ "$(jq -r '.status' "${ts}")" == "deployed" ]]; then
-  thu="$(jq -r '.thehive.url' "${ts}")"
-  thk="$(jq -r '.thehive.api_key' "${ts}")"
-  write_env thehive "THEHIVE_URL=${thu}" "THEHIVE_API_KEY=${thk}"
-  log "wired thehive-mcp"
+wire_api_peer() {
+  local server="$1" peer="$2" label="$3" url_key="$4" credential_key="$5"
+  local prefix="${server^^}" url key
+  if [[ "$(state_get "${peer}" status)" != deployed ]]; then
+    record_mcp "${server}" skipped "${label} is not deployed"
+    return
+  fi
+  url="$(state_get "${peer}" "${url_key}")"
+  key="$(state_get "${peer}" "${credential_key}")"
+  if [[ -z "${url}" || -z "${key}" ]]; then
+    record_mcp "${server}" degraded "${label} connection settings are missing"
+    return
+  fi
+  wire_env "${server}" "${prefix}_URL=${url}" "${prefix}_API_KEY=${key}"
+}
 
-  cxu="$(jq -r '.cortex.url' "${ts}")"
-  cxk="$(jq -r '.cortex.api_key' "${ts}")"
-  write_env cortex "CORTEX_URL=${cxu}" "CORTEX_API_KEY=${cxk}"
-  log "wired cortex-mcp"
-fi
-
-# --- misp ---
-ms="${SOC_STATE_DIR}/state/misp.json"
-if [[ -f "${ms}" ]] && [[ "$(jq -r '.status' "${ms}")" == "deployed" ]]; then
-  url="$(jq -r '.url' "${ms}")"
-  key="$(jq -r '.api_key' "${ms}")"
-  write_env misp "MISP_URL=${url}" "MISP_API_KEY=${key}"
-  log "wired misp-mcp"
-fi
-
-# --- zeek + suricata (log-based) ---
-zs="${SOC_STATE_DIR}/state/zeek-suricata.json"
-if [[ -f "${zs}" ]] && [[ "$(jq -r '.status' "${zs}")" == "deployed" ]]; then
-  # Note: zeek and suricata MCP servers run on the mcp LXC and read LOCAL log files.
-  # They need a bind-mount or NFS to the zeek-suricata LXC's log dirs. For Plan 2,
-  # we set the env path; Plan 3 wires the actual bind-mount.
-  zlog="$(jq -r '.zeek.log_dir' "${zs}")"
-  write_env zeek "ZEEK_LOG_DIR=${zlog}" "ZEEK_LOG_FORMAT=json"
-  log "wired zeek-mcp (path-only; bind-mount in Plan 3)"
-
-  evepath="$(jq -r '.suricata.eve_path' "${zs}")"
-  write_env suricata "SURICATA_EVE_PATH=${evepath}"
-  log "wired suricata-mcp (path-only; bind-mount in Plan 3)"
-fi
-
-# --- mitre (no peer; just confirm env exists) ---
-write_env mitre "MITRE_DATA_DIR=/opt/soc-mcp/mitre-mcp/data"
-log "wired mitre-mcp"
+wire_log_peer() {
+  local server="$1" path_key="$2" flag="$3" var="$4"; shift 4
+  local path
+  if [[ "$(state_get zeek-suricata status)" != deployed ]]; then
+    record_mcp "${server}" skipped "Zeek and Suricata are not deployed"
+    return
+  fi
+  path="$(state_get zeek-suricata "${path_key}")"
+  if [[ -z "${path}" ]] || ! pct exec "${mcp_vmid}" -- test "${flag}" "${path}"; then
+    record_mcp "${server}" degraded "Log source is unavailable in the MCP container"
+    return
+  fi
+  wire_env "${server}" "${var}=${path}" "$@"
+}
 
 # Read provider credentials as literal assignments. Ignore other keys and
 # malformed lines, and let a later assignment replace an earlier one.
 wire_provider_env() {
   local server="$1" first_key="$2" second_key="$3"
   local file="/etc/soc-stack/${server}.env"
-  mcp_server_selected "${server}" && [[ -f "${file}" ]] || return 0
-
   local line key value
   local -A values=()
-  local -a assignments=()
-  while IFS= read -r line || [[ -n "${line}" ]]; do
-    line="${line%$'\r'}"
-    [[ "${line}" =~ ^([A-Z_][A-Z0-9_]*)=(.*)$ ]] || continue
-    key="${BASH_REMATCH[1]}"
-    [[ "${key}" == "${first_key}" || "${key}" == "${second_key}" ]] || continue
-    value="${BASH_REMATCH[2]}"
-    if [[ "${value}" == \'*\' || "${value}" == \"*\" ]]; then
-      value="${value:1:-1}"
-    fi
-    values["${key}"]="${value}"
-  done < "${file}"
+  local -a assignments=() missing=()
+  if [[ -f "${file}" && -r "${file}" ]]; then
+    while IFS= read -r line || [[ -n "${line}" ]]; do
+      line="${line%$'\r'}"
+      [[ "${line}" =~ ^([A-Z_][A-Z0-9_]*)=(.*)$ ]] || continue
+      key="${BASH_REMATCH[1]}"
+      [[ "${key}" == "${first_key}" || "${key}" == "${second_key}" ]] || continue
+      value="${BASH_REMATCH[2]}"
+      if [[ "${value}" == \'*\' || "${value}" == \"*\" ]]; then
+        value="${value:1:-1}"
+      fi
+      values["${key}"]="${value}"
+    done < "${file}"
+  fi
 
   # EnvironmentFile double quotes preserve whitespace. Escape its special
   # characters so systemd reads the same value that was parsed from the provider file.
   for key in "${first_key}" "${second_key}"; do
     value="${values[${key}]-}"
+    if [[ "${value}" != *[![:space:]]* ]]; then
+      missing+=("${key}")
+      continue
+    fi
     value="${value//\\/\\\\}"
     value="${value//\"/\\\"}"
     value="${value//\$/\\\$}"
     value="${value//\`/\\\`}"
     assignments+=("${key}=\"${value}\"")
   done
-  write_env "${server}" "${assignments[@]}"
-  log "wired ${server}-mcp from ${file}"
+  if (( ${#missing[@]} )); then
+    record_mcp "${server}" degraded "Missing required provider settings (${missing[*]})"
+    return
+  fi
+  wire_env "${server}" "${assignments[@]}"
 }
 
-wire_provider_env rapid7 RAPID7_URL RAPID7_API_KEY
-wire_provider_env sophos SOPHOS_CLIENT_ID SOPHOS_CLIENT_SECRET
+for server in "${MCP_SERVERS[@]}"; do
+  case "${server}" in
+    wazuh) wire_wazuh ;;
+    thehive) wire_api_peer thehive thehive-cortex TheHive thehive.url thehive.api_key ;;
+    cortex) wire_api_peer cortex thehive-cortex Cortex cortex.url cortex.api_key ;;
+    misp) wire_api_peer misp misp MISP url api_key ;;
+    zeek) wire_log_peer zeek zeek.log_dir -d ZEEK_LOG_DIR "ZEEK_LOG_FORMAT=json" ;;
+    suricata) wire_log_peer suricata suricata.eve_path -f SURICATA_EVE_PATH ;;
+    mitre) wire_env mitre "MITRE_DATA_DIR=/opt/soc-mcp/mitre-mcp/data" ;;
+    rapid7) wire_provider_env rapid7 RAPID7_URL RAPID7_API_KEY ;;
+    sophos) wire_provider_env sophos SOPHOS_CLIENT_ID SOPHOS_CLIENT_SECRET ;;
+  esac
+done
 
-log "mcp integration phase complete"
+case "$(state_get mcp integration.status)" in
+  integrated|skipped) exit 0 ;;
+  *) exit 1 ;;
+esac

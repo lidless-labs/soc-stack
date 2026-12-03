@@ -134,3 +134,16 @@ write_state() {
   [[ "$(stat -c '%a' "${parent}/layer.json")" == 600 ]]
   jq -e '.domain == "enterprise-attack"' "${parent}/layer.json"
 }
+
+@test "Navigator preserves successful link coverage alongside a failed link" {
+  write_state misp '{"status":"deployed"}'
+  write_state wazuh '{"status":"deployed"}'
+  write_state zeek-suricata '{"status":"deployed","integration":{"status":"failed","outcomes":{
+    "misp-suricata-rule-feed":{"status":"integrated"},
+    "zeek-wazuh-agent-forward":{"status":"failed"}
+  }}}'
+  local out="${BATS_TEST_TMPDIR}/layer.json"
+  emit_navigator_layer "${out}"
+  jq -e '.metadata[] | select(.name == "contributing_sources") | .value |
+    contains("MISP -> Suricata") and (contains("Zeek -> Wazuh") | not)' "${out}"
+}

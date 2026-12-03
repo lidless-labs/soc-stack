@@ -64,7 +64,9 @@ Required:
 
 ### integrate.sh
 
-Runs on the Proxmox host after all deploys. Read peer state files from `${SOC_STATE_DIR}/state/<peer>.json`. If a peer is missing or `status != "deployed"`, log a warning and exit 0 (don't fail the integration phase).
+Runs on the Proxmox host after deployment for selected components. Read
+saved peer state and record each link's outcome using the
+[integration script contract](docs/adding-a-component.md#integratesh-runs-on-the-proxmox-host).
 
 Use `pct push` + `pct exec` to push config into your LXC. Idempotency: grep for a marker before applying changes.
 

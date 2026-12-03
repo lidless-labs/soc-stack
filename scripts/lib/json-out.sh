@@ -73,6 +73,24 @@ state_get() {
   jq -r "getpath(\"${key}\" | split(\".\")) // empty" "${f}"
 }
 
+# record_integration <component> <status> <reason> [name] [already_configured]
+# Reasons must be fixed messages and exclude command output and credential values.
+record_integration() {
+  state_update "$1" --arg status "$2" --arg reason "$3" --arg name "${4:-$1}" \
+    --argjson already_configured "${5:-false}" \
+    '.integration.outcomes[$name] = (
+       {$name, $status, $reason}
+       | if $already_configured then . + {$already_configured} else . end
+     )
+     | .integration.status = (
+         [.integration.outcomes[].status]
+         | if index("failed") != null then "failed"
+           elif index("degraded") != null then "degraded"
+           elif index("integrated") != null then "integrated"
+           else "skipped" end
+       )'
+}
+
 # component_secret_files_json <component>
 component_secret_files_json() {
   local component="$1"
@@ -127,11 +145,12 @@ redact_json() {
   '
 }
 
-# emit_final_json <output_path> [include_secrets]
+# emit_final_json <output_path> [include_secrets] [attempted_integrations_json]
 # Reads all components' state files and writes a unified result JSON.
 emit_final_json() {
   local out="$1"
   local include_secrets="${2:-0}"
+  local attempted_integrations="${3:-null}"
   local installed_at
   installed_at="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
 
@@ -163,15 +182,46 @@ emit_final_json() {
     --arg installed_at "${installed_at}" \
     --arg soc_stack_version "${SOC_STACK_VERSION:-1.0.0}" \
     --argjson components "${components_array}" \
+    --argjson attempted "${attempted_integrations}" \
     --argjson warnings "${warnings_json}" \
-    '{
+    '
+    def reason($fallback):
+      (strings | select(length > 0)) // $fallback;
+    def integration_reason:
+      if .status == "failed" then "Integration failed"
+      elif .status == "degraded" then "Integration is degraded"
+      elif .status == "skipped" then "Integration skipped"
+      else "Integration script completed" end;
+    ($components | map(
+      .name as $component
+      | if $attempted == null or ($attempted | index($component)) != null then .
+        else del(.integration, .integrations) end
+    )) as $current_components
+    | ($current_components | map(
+      select(.status == "deployed")
+      | .name as $component
+      | .integration
+      | if has("outcomes") then .outcomes[] else . end
+      | select(.status == "integrated" or .status == "skipped" or
+               .status == "degraded" or .status == "failed")
+      | integration_reason as $fallback
+      | {component: $component, name: (.name // $component), status,
+         reason: (.reason | reason($fallback))}
+    )) as $integrations
+    | {
       version: "1.0",
       installed_at: $installed_at,
       soc_stack_version: $soc_stack_version,
-      components: $components,
-      integrations: [],
+      components: $current_components,
+      integrations: $integrations,
       warnings: $warnings,
-      errors: []
+      errors: (
+        [$components[] | select(.status == "failed") |
+          {component: .name, phase: "deployment", status,
+           reason: (.error | reason("Component deployment failed"))}]
+        + [$integrations[] | select(.status == "degraded" or .status == "failed") |
+          . + {phase: "integration"}]
+      )
     }'
 }
 

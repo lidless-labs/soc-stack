@@ -440,7 +440,7 @@ assert_failed_install() {
   echo 'tags: unrelated' > "${BATS_TEST_TMPDIR}/guests/7000"
   printf '#!/usr/bin/env bash\ntouch "%s"\n' "${BATS_TEST_TMPDIR}/integrated" > "${COMPONENTS_DIR}/example/integrate.sh"
   chmod +x "${COMPONENTS_DIR}/example/integrate.sh"
-  run integrate_all
+  run integrate_all example
   assert_failure
   [[ ! -e "${BATS_TEST_TMPDIR}/integrated" ]]
 }

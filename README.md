@@ -57,11 +57,34 @@ By default, the installer writes these files in root's home directory:
 
 | File | Contents |
 | --- | --- |
-| `soc-stack.json` | Deployment results, endpoints, and warnings. The result redacts credentials by default. |
+| `soc-stack.json` | Deployment results, endpoints, integrations, warnings, and errors. The result redacts credentials by default. |
 | `mcp-clients.json` | SSE client configuration with bearer tokens for the MCP endpoints. |
 | `soc-stack-navigator.json` | An ATT&CK Navigator layer generated from deployment state and declared coverage. |
 
 Use `--json-out`, `--mcp-config-out`, and `--navigator-out` to choose output paths. Generated secret files go under `/var/lib/soc-stack/secrets/` by default. Treat those files, component state, and the MCP client configuration as private.
+
+### Result JSON
+
+The result `components` array contains the saved deployment state. The
+`integrations` array lists this run's wiring outcomes for selected components.
+Each entry has `component`, `name`, `status`, and `reason`. A component can
+record separate outcomes for several connections. With `--no-integrate`,
+the array is empty.
+
+| Integration status | Meaning |
+| --- | --- |
+| `integrated` | Wiring is in place and verified, including a verified connection on a rerun. |
+| `skipped` | The link does not apply or no wiring or connection check is needed. |
+| `degraded` | A prerequisite is missing, a wiring command failed, or a connection check failed. |
+| `failed` | The installer could not verify container ownership or the script exited nonzero without a link failure outcome. |
+
+Each `errors` entry contains `component`, `phase` (`deployment` or
+`integration`), `status`, and `reason`. Integration errors also include
+`name` and cover both `degraded` and `failed` outcomes.
+
+An otherwise successful installation exits 0 when its integrations succeed or
+are skipped. It exits 4 when deployment succeeds but an integration is
+degraded or failed. A mix of successful and failed deployments still exits 5.
 
 ## Components
 

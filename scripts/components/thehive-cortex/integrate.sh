@@ -11,14 +11,18 @@ log() { printf '[thc-integrate] %s\n' "$*"; }
 STATE="${SOC_STATE_DIR}/state/thehive-cortex.json"
 [[ -f "${STATE}" ]] || { log "thehive-cortex state missing, skipping"; exit 0; }
 
+# shellcheck source=/dev/null
+source "${BASH_SOURCE[0]%/*}/../../lib/json-out.sh"
+
 thehive_url="$(jq -r '.thehive.url // empty' "${STATE}")"
 thehive_key="$(jq -r '.thehive.api_key // empty' "${STATE}")"
 cortex_url="$(jq -r '.cortex.url // empty' "${STATE}")"
 cortex_key="$(jq -r '.cortex.api_key // empty' "${STATE}")"
 
-if [[ -z "${thehive_url}" || -z "${cortex_url}" || -z "${cortex_key}" ]]; then
+if [[ -z "${thehive_url}" || -z "${thehive_key}" || -z "${cortex_url}" || -z "${cortex_key}" ]]; then
   log "missing thehive/cortex coords, cannot wire"
-  exit 0
+  record_integration thehive-cortex degraded "TheHive or Cortex connection settings are missing" thehive-cortex-api
+  exit 1
 fi
 
 # TheHive -> Cortex connector config (admin API)
@@ -30,6 +34,7 @@ existing="$(curl -sf -H "Authorization: Bearer ${thehive_key}" \
 
 if [[ -n "${existing}" ]]; then
   log "Cortex link already configured in TheHive, skipping"
+  record_integration thehive-cortex skipped "TheHive Cortex connection already configured" thehive-cortex-api true
   exit 0
 fi
 
@@ -48,8 +53,11 @@ if curl -sf -H "Authorization: Bearer ${thehive_key}" \
   -X PUT "${thehive_url}/api/v1/config/cortex" \
   -d "${payload}" >/dev/null; then
   log "TheHive -> Cortex link configured"
+  record_integration thehive-cortex integrated "TheHive Cortex connection configured" thehive-cortex-api
 else
   log "WARN: TheHive -> Cortex link config failed (manual fixup may be required)"
+  record_integration thehive-cortex degraded "TheHive rejected or could not complete Cortex configuration" thehive-cortex-api
+  exit 1
 fi
 
 exit 0

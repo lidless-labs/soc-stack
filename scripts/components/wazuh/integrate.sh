@@ -10,7 +10,6 @@ set -euo pipefail
 log() { printf '[wazuh-integrate] %s\n' "$*"; }
 
 WAZUH_STATE="${SOC_STATE_DIR}/state/wazuh.json"
-THEHIVE_STATE="${SOC_STATE_DIR}/state/thehive-cortex.json"
 
 if [[ ! -f "${WAZUH_STATE}" ]]; then
   log "wazuh state missing, skipping integration"
@@ -21,37 +20,43 @@ if [[ "${wazuh_status}" != "deployed" ]]; then
   log "wazuh status=${wazuh_status}, skipping"
   exit 0
 fi
-wazuh_vmid="$(jq -r '.lxc.vmid // empty' "${WAZUH_STATE}")"
-[[ -n "${wazuh_vmid}" ]] || { log "wazuh has no VMID, skipping"; exit 0; }
+# shellcheck source=/dev/null
+source "${BASH_SOURCE[0]%/*}/../../lib/json-out.sh"
 
-if [[ ! -f "${THEHIVE_STATE}" ]]; then
-  log "TheHive state missing, skipping Wazuh -> TheHive webhook"
+wazuh_vmid="$(state_get wazuh lxc.vmid)"
+if [[ -z "${wazuh_vmid}" ]]; then
+  record_integration wazuh degraded "Wazuh container ID is missing" wazuh-thehive-webhook
+  exit 1
+fi
+if [[ "$(state_get thehive-cortex status)" != deployed ]]; then
+  record_integration wazuh skipped "TheHive is not deployed" wazuh-thehive-webhook
   exit 0
 fi
-thehive_status="$(jq -r '.status // empty' "${THEHIVE_STATE}")"
-if [[ "${thehive_status}" != "deployed" ]]; then
-  log "TheHive status=${thehive_status}, skipping webhook wiring"
-  exit 0
+thehive_url="$(state_get thehive-cortex thehive.url)"
+thehive_key="$(state_get thehive-cortex thehive.api_key)"
+if [[ -z "${thehive_url}" || -z "${thehive_key}" ]]; then
+  record_integration wazuh degraded "TheHive connection settings are missing" wazuh-thehive-webhook
+  exit 1
 fi
-
-thehive_url="$(jq -r '.thehive.url // empty' "${THEHIVE_STATE}")"
-thehive_key="$(jq -r '.thehive.api_key // empty' "${THEHIVE_STATE}")"
-[[ -n "${thehive_url}" && -n "${thehive_key}" ]] || {
-  log "missing TheHive URL or API key, skipping"
-  exit 0
-}
 # Both values are interpolated into a heredoc and a sed expression below;
 # reject anything outside the charset our own deploys produce.
 if [[ ! "${thehive_url}" =~ ^https?://[A-Za-z0-9_.:-]+(/[A-Za-z0-9_./-]*)?$ ]]; then
-  log "TheHive URL has unexpected characters, refusing to wire: ${thehive_url}"
+  record_integration wazuh degraded "TheHive URL has unexpected characters" wazuh-thehive-webhook
   exit 1
 fi
 if [[ ! "${thehive_key}" =~ ^[A-Za-z0-9_+=./-]+$ ]]; then
-  log "TheHive API key has unexpected characters, refusing to wire"
+  record_integration wazuh degraded "TheHive API key has unexpected characters" wazuh-thehive-webhook
   exit 1
 fi
 
 log "configuring Wazuh -> TheHive webhook (vmid=${wazuh_vmid} -> ${thehive_url})"
+
+apply_webhook() {
+  if ! pct "$@"; then
+    record_integration wazuh degraded "Could not configure the TheHive webhook" wazuh-thehive-webhook
+    return 1
+  fi
+}
 
 # Push the integration script into the Wazuh LXC
 INTEG_PY="$(mktemp)"
@@ -101,20 +106,20 @@ def main():
 if __name__ == "__main__":
     main()
 PYEOF
-pct push "${wazuh_vmid}" "${INTEG_PY}" /var/ossec/integrations/custom-thehive.py --perms 0600
-pct exec "${wazuh_vmid}" -- chown root:wazuh /var/ossec/integrations/custom-thehive.py
-pct exec "${wazuh_vmid}" -- chmod 750 /var/ossec/integrations/custom-thehive.py
+apply_webhook push "${wazuh_vmid}" "${INTEG_PY}" /var/ossec/integrations/custom-thehive.py --perms 0600
+apply_webhook exec "${wazuh_vmid}" -- chown root:wazuh /var/ossec/integrations/custom-thehive.py
+apply_webhook exec "${wazuh_vmid}" -- chmod 750 /var/ossec/integrations/custom-thehive.py
 
 # Insert <integration> block into ossec.conf (idempotent)
 if ! pct exec "${wazuh_vmid}" -- grep -q "custom-thehive" /var/ossec/etc/ossec.conf; then
-  pct exec "${wazuh_vmid}" -- bash -c "sed -i '/<\/ossec_config>/i\\
+  apply_webhook exec "${wazuh_vmid}" -- bash -c "sed -i '/<\/ossec_config>/i\\
   <integration>\\
     <name>custom-thehive</name>\\
     <hook_url>${thehive_url}</hook_url>\\
     <level>8</level>\\
     <alert_format>json</alert_format>\\
   </integration>' /var/ossec/etc/ossec.conf"
-  pct exec "${wazuh_vmid}" -- systemctl restart wazuh-manager
+  apply_webhook exec "${wazuh_vmid}" -- systemctl restart wazuh-manager
 fi
 rm -f "${INTEG_PY}"
 
@@ -127,4 +132,4 @@ if command -v jq >/dev/null 2>&1; then
 fi
 
 log "Wazuh -> TheHive webhook configured"
-exit 0
+record_integration wazuh integrated "TheHive webhook configured" wazuh-thehive-webhook
