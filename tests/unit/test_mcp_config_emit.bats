@@ -82,3 +82,31 @@ EOF
   [[ "$(stat -c '%a' "${target}")" == 644 ]]
   jq -e '.mcpServers == {}' "${out}"
 }
+
+@test "emit_mcp_config keeps endpoint tokens out of jq arguments" {
+  cat > "${SOC_STATE_DIR}/state/mcp.json" <<'EOF'
+{"mcp_endpoints": [{"name": "wazuh", "url": "http://198.51.100.99:3001/sse", "token": "fixture-argv-token"}]}
+EOF
+  local real_jq bin="${BATS_TEST_TMPDIR}/bin"
+  real_jq="$(command -v jq)"
+  mkdir -p "${bin}"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\nexec "%s" "$@"\n' \
+    "${BATS_TEST_TMPDIR}/jq-argv.log" "${real_jq}" > "${bin}/jq"
+  chmod +x "${bin}/jq"
+  local out="${BATS_TEST_TMPDIR}/mcp.json"
+  PATH="${bin}:${PATH}" emit_mcp_config "${out}"
+  [ -s "${BATS_TEST_TMPDIR}/jq-argv.log" ]
+  if grep -qF fixture-argv-token "${BATS_TEST_TMPDIR}/jq-argv.log"; then
+    echo "endpoint token reached jq argv" >&2
+    return 1
+  fi
+  "${real_jq}" -e '.mcpServers.wazuh.headers.Authorization == "Bearer fixture-argv-token"' "${out}"
+}
+
+@test "emit_mcp_config fails on an empty state file and writes nothing" {
+  : > "${SOC_STATE_DIR}/state/mcp.json"
+  local out="${BATS_TEST_TMPDIR}/mcp.json"
+  run emit_mcp_config "${out}"
+  [ "$status" -ne 0 ]
+  [ ! -e "${out}" ]
+}
