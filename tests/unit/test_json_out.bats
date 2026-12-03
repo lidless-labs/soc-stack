@@ -27,6 +27,37 @@ setup() {
   jq -e '.lxc.vmid == 201' "${SOC_STATE_DIR}/state/wazuh.json"
 }
 
+@test "state_set keeps existing state when jq fails after writing output" {
+  local state_file="${SOC_STATE_DIR}/state/wazuh.json"
+  local previous='{"status":"deployed","lxc":{"vmid":201}}'
+  printf '%s\n' "${previous}" > "${state_file}"
+  jq() {
+    if [[ "$1" == "--argjson" || "$1" == "-e" && "$2" == "--argjson" ]]; then
+      printf '{"status":'
+      return 5
+    fi
+    command jq "$@"
+  }
+
+  run state_set wazuh status failed
+  assert_failure
+  [[ "$(cat "${state_file}")" == "${previous}" ]]
+  [[ "$(find "${SOC_STATE_DIR}/state" -maxdepth 1 -type f | wc -l)" -eq 1 ]]
+}
+
+@test "state_set leaves no state file on a failed first update" {
+  jq() {
+    if [[ "$1" == "--argjson" || "$1" == "-e" && "$2" == "--argjson" ]]; then
+      return 5
+    fi
+    command jq "$@"
+  }
+
+  run state_set wazuh status failed
+  assert_failure
+  [[ -z "$(find "${SOC_STATE_DIR}/state" -mindepth 1 -maxdepth 1 -type f)" ]]
+}
+
 @test "state_get reads a field" {
   state_set wazuh status "deployed"
   run state_get wazuh status
@@ -79,6 +110,24 @@ setup() {
   emit_final_json "${out}" 1
 
   jq -e '.components[] | select(.name == "wazuh") | .credentials.password == "secret-password"' "${out}"
+}
+
+@test "emit_final_json redacts alternate secret names and URL passwords" {
+  local out="${BATS_TEST_TMPDIR}/result.json"
+  printf '%s\n' '{
+    "status":"deployed",
+    "credentials":{"user":"demo","pw":"fixture","adminPass":"fixture","passwd":"fixture","PWD":"fixture"},
+    "endpoints":[{"bearer":"fixture","credential":"fixture","private_key":"fixture",
+                  "tokens":["fixture"],"url":"https://demo:fixture@192.0.2.1/path"}],
+    "bypass":false
+  }' > "${SOC_STATE_DIR}/state/wazuh.json"
+
+  emit_final_json "${out}"
+  jq -e '.components[0] |
+    .status == "deployed" and .bypass == false and
+    .credentials == {user:"demo",pw:"REDACTED",adminPass:"REDACTED",passwd:"REDACTED",PWD:"REDACTED"} and
+    .endpoints[0] == {bearer:"REDACTED",credential:"REDACTED",private_key:"REDACTED",
+                      tokens:"REDACTED",url:"https://demo:REDACTED@192.0.2.1/path"}' "${out}"
 }
 
 @test "emit_final_json records warning array from environment" {
