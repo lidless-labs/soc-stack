@@ -26,6 +26,14 @@ release note.
 - [PR #4](https://github.com/lidless-labs/soc-stack/pull/4) soc-stack host integrations gated in CI
 - [PR #6](https://github.com/lidless-labs/soc-stack/pull/6) Lidless owl mark and fleet footer
 
+### Backlog fixes and features
+
+- [#16](https://github.com/lidless-labs/soc-stack/issues/16) MITRE ATT&CK Navigator coverage layer ([PR #21](https://github.com/lidless-labs/soc-stack/pull/21))
+- [#18](https://github.com/lidless-labs/soc-stack/issues/18) June operator report archived ([PR #22](https://github.com/lidless-labs/soc-stack/pull/22))
+- [#17](https://github.com/lidless-labs/soc-stack/issues/17) opt-in post-install continuous health report ([PR #23](https://github.com/lidless-labs/soc-stack/pull/23))
+- [#7](https://github.com/lidless-labs/soc-stack/issues/7) stop on Ubuntu template download failure ([PR #33](https://github.com/lidless-labs/soc-stack/pull/33))
+- [#19](https://github.com/lidless-labs/soc-stack/issues/19) Hyper-V guidance moved out of installer gotchas ([PR #48](https://github.com/lidless-labs/soc-stack/pull/48))
+
 ### Major v1 capabilities already in the tree
 
 Capabilities shipped before or alongside v1.0.0 that are not tracked as separate
@@ -49,12 +57,5 @@ Paths explicitly removed or deferred. Do not resurrect without a new GitHub issu
 - **OpenCTI** — deferred to v2; stub directory deleted (design spec non-goal)
 - **Hyper-V deployment** — `scripts/create-vm.ps1`, cloud-init, and Hyper-V VM specs removed at unification
 - **Per-tool Proxmox one-liners** — `proxmox/ct/*.sh` superseded by `install.sh --components <name>`
-- **Legacy unified installer** — `scripts/setup/install.sh` narrative superseded by `scripts/install.sh`
+- **Legacy unified installer**: `scripts/install.sh` replaced it, and [PR #50](https://github.com/lidless-labs/soc-stack/pull/50) deleted the `scripts/setup` tree.
 - **Docker Compose as primary install path** — compose definitions inlined into per-component `deploy.sh` inside LXCs
-
-## Superseded documentation
-
-Material that predates Proxmox-only unification and is queued for cleanup in the
-live backlog:
-
-- Hyper-V and cloud-init recovery notes still present in [gotchas.md](gotchas.md) — tracked as [#19](https://github.com/lidless-labs/soc-stack/issues/19)

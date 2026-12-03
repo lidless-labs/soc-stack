@@ -21,6 +21,7 @@ setup() {
   check_deps() { :; }
   check_bridge() { :; }
   check_storage() { :; }
+  detect_storage() { echo local-lvm; }
   qm() {
     echo VMID
     [[ "${FAIL_STEP}" != qm-list ]]

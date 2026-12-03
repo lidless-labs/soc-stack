@@ -33,7 +33,7 @@ In a local terminal, omitting both `--components` and `--manifest` opens the com
 | --- | --- |
 | `--components LIST` | Select `all` or a comma-separated list of component IDs. |
 | `--preset NAME` | Select `minimal`, `standard` (default), or `production` resource allocations. |
-| `--bridge NAME`, `--storage NAME` | Select the bridge and container storage. The defaults are `vmbr0` and `local-lvm`. |
+| `--bridge NAME`, `--storage NAME` | Select the bridge and container storage. The bridge defaults to `vmbr0`. When no storage is specified, the installer selects the first active pool that supports `rootdir`. |
 | `--ip-mode MODE` | Use `dhcp` (default) or `static`. |
 | `--ip-range CIDR`, `--gateway ADDRESS` | Set the first IPv4 address and prefix, and the gateway. Both are required for static mode. |
 | `--vlan TAG` | Tag the container network interface with a VLAN ID from 1 to 4094. |
