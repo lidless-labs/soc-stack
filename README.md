@@ -60,7 +60,7 @@ Use `--json-out`, `--mcp-config-out`, and `--navigator-out` to choose output pat
 | `thehive-cortex` | TheHive for case management and Cortex for observable analysis, backed by Elasticsearch and Cassandra. |
 | `misp` | MISP for threat intelligence, with MariaDB, Redis, and MISP modules. |
 | `zeek-suricata` | Zeek network telemetry and Suricata intrusion detection. |
-| `dashboards` | Bro Hunter and Playbook Forge behind Nginx. |
+| `dashboards` | Vervet and Hotwash behind Nginx. |
 | `mcp` | MCP servers exposed as Server-Sent Events (SSE) through `mcp-proxy`. |
 
 The integration phase configures available peers after deployment. Wazuh forwards alerts to TheHive, TheHive connects to Cortex, MISP supplies rules to Suricata, and a Wazuh agent forwards Zeek logs. MCP integration configures connections to the deployed services.

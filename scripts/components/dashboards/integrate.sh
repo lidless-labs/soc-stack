@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/components/dashboards/integrate.sh
 # Runs on the Proxmox HOST. Wires: Zeek log directory -> Dashboards LXC bind-mount
-# so Bro Hunter can read live Zeek logs.
+# so Vervet can read live Zeek logs.
 
 set -euo pipefail
 
@@ -19,13 +19,13 @@ dash_vmid="$(jq -r '.lxc.vmid // empty' "${DASH_STATE}")"
 # Check if zeek-suricata state is available and deployed
 ZS_STATE="${SOC_STATE_DIR}/state/zeek-suricata.json"
 if [[ ! -f "${ZS_STATE}" ]] || [[ "$(jq -r '.status' "${ZS_STATE}")" != "deployed" ]]; then
-  log "Zeek logs unavailable, Bro Hunter will run without live data"
+  log "Zeek logs unavailable, Vervet will run without live data"
   exit 0
 fi
 
 zeek_vmid="$(jq -r '.lxc.vmid // empty' "${ZS_STATE}")"
 if [[ -z "${zeek_vmid}" ]]; then
-  log "Zeek logs unavailable, Bro Hunter will run without live data"
+  log "Zeek logs unavailable, Vervet will run without live data"
   exit 0
 fi
 
@@ -42,7 +42,7 @@ fi
 # On Proxmox VE 9 with LVM-thin, LXC rootfs is not exposed at /var/lib/lxc/<vmid>/rootfs.
 if [[ ! -d "${ZEEK_LOG_SOURCE}" ]]; then
   log "host-side zeek log path ${ZEEK_LOG_SOURCE} not accessible (likely LVM-thin storage); skipping bind-mount"
-  log "Bro Hunter dashboard will run without live Zeek data; wire manually if needed"
+  log "Vervet dashboard will run without live Zeek data; wire manually if needed"
   exit 0
 fi
 

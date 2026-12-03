@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # scripts/components/dashboards/lxc-spec.sh
-# Emits LXC creation flags for the shared Dashboards LXC (Bro Hunter + Playbook Forge).
+# Emits LXC creation flags for the shared Dashboards LXC (Vervet + Hotwash).
 # Inputs (env):
 #   SOC_PRESET           - minimal|standard|production
 #   SOC_NETWORK_CONFIG   - pre-built --net0 string
