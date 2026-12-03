@@ -92,8 +92,9 @@ assert_failed_plan() {
 
 @test "template listing tolerates status 255 under errexit outside the deploy conditional" {
   export AVAILABLE UPDATE_RC UPDATE_STDERR UPDATE_STDOUT AVAILABLE_RC DOWNLOAD_RC MISSING_VOLUME VERIFY_LIST_RC STORAGE
-  export -f pveam resolve_template newest_template msg_info msg_error _soc_log
-  run bash -euo pipefail -c 'resolve_template local-lvm'
+  export -f pveam resolve_template newest_template
+  run bash -euo pipefail -c 'source "$1"; resolve_template local-lvm' \
+    _ "${REPO_ROOT}/scripts/lib/logging.sh"
   assert_success
   assert_output --partial 'local:vztmpl/ubuntu-22.04-standard_22.04-2_amd64.tar.zst'
 }

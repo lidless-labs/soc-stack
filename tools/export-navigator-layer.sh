@@ -51,6 +51,10 @@ done
 
 export SOC_STATE_DIR="${OPT_STATE_DIR}"
 # shellcheck source=/dev/null
+source "${REPO_ROOT}/scripts/lib/logging.sh"
+# shellcheck source=/dev/null
+source "${REPO_ROOT}/scripts/lib/json-out.sh"
+# shellcheck source=/dev/null
 source "${REPO_ROOT}/scripts/lib/navigator.sh"
 
 emit_navigator_layer "${OPT_OUT}" "${OPT_COVERAGE_MAP}"

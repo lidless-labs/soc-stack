@@ -5,6 +5,12 @@
 
 : "${SOC_LOG_FILE:=/var/log/soc-stack-install.log}"
 
+_SOC_OUTPUT_HELPER="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/output_path.py"
+
+_soc_write_output() {
+  python3 -I "${_SOC_OUTPUT_HELPER}" "$@"
+}
+
 _soc_log() {
   local level="$1"; shift
   local msg="$*"
@@ -13,13 +19,10 @@ _soc_log() {
   local line
   printf -v line '[%s] %-5s %s' "${ts}" "${level}" "${msg}"
 
-  mkdir -p "$(dirname "${SOC_LOG_FILE}")" 2>/dev/null || true
-  printf '%s\n' "${line}" >> "${SOC_LOG_FILE}" 2>/dev/null || true
-
-  case "${level}" in
-    ERROR|WARN) printf '%s\n' "${line}" >&2 ;;
-    *)          printf '%s\n' "${line}" >&2 ;;
-  esac
+  printf '%s\n' "${line}" >&2
+  if [[ "${SOC_LOG_FILE}" != /dev/null ]]; then
+    _soc_write_output log "${SOC_LOG_FILE}" <<< "${line}"
+  fi
 }
 
 msg_info()  { _soc_log "INFO"  "$*"; }

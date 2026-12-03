@@ -10,11 +10,14 @@ secure_dir() {
   chmod 700 "$1" 2>/dev/null || true
 }
 
-secure_parent_dir() {
-  local dir
-  dir="$(dirname "$1")"
-  [[ "${dir}" == "." ]] && return 0
-  secure_dir "${dir}"
+# write_private_output <destination> <command to generate output> [args...]
+# Rename beside the destination so readers only see complete reports. A
+# destination symlink is replaced by the new file without writing to its target.
+write_private_output() {
+  local out="$1" contents
+  shift
+  contents="$("$@")" || return 1
+  _soc_write_output report "${out}" <<< "${contents}"
 }
 
 # state_file <component> - print path to that component's state file
@@ -132,7 +135,6 @@ emit_final_json() {
   local installed_at
   installed_at="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
 
-  secure_parent_dir "${out}"
   secure_dir "${SOC_STATE_DIR}/state"
   secure_dir "${SOC_SECRETS_DIR}"
 
@@ -157,7 +159,7 @@ emit_final_json() {
 
   local warnings_json="${SOC_WARNINGS_JSON:-[]}"
 
-  jq -n \
+  write_private_output "${out}" jq -n \
     --arg installed_at "${installed_at}" \
     --arg soc_stack_version "${SOC_STACK_VERSION:-1.0.0}" \
     --argjson components "${components_array}" \
@@ -170,8 +172,7 @@ emit_final_json() {
       integrations: [],
       warnings: $warnings,
       errors: []
-    }' > "${out}"
-  chmod 600 "${out}" 2>/dev/null || true
+    }'
 }
 
 # emit_mcp_config <output_path>
@@ -181,14 +182,12 @@ emit_mcp_config() {
   local out="$1"
   local mcp_state="${SOC_STATE_DIR}/state/mcp.json"
 
-  secure_parent_dir "${out}"
-
   local endpoints='[]'
   if [[ -f "${mcp_state}" ]]; then
     endpoints="$(jq '.mcp_endpoints // []' "${mcp_state}")"
   fi
 
-  jq -n --argjson eps "${endpoints}" '
+  write_private_output "${out}" jq -n --argjson eps "${endpoints}" '
     {
       comment: "Paste the mcpServers block into your MCP client config (Claude Desktop, OpenClaw, etc).",
       mcpServers: ($eps | map({(.name): {
@@ -197,6 +196,5 @@ emit_mcp_config() {
         headers: { Authorization: ("Bearer " + .token) }
       }}) | add // {}),
       raw_endpoints: $eps
-    }' > "${out}"
-  chmod 600 "${out}" 2>/dev/null || true
+    }'
 }

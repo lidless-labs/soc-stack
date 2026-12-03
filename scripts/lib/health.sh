@@ -333,7 +333,6 @@ emit_health_report() {
   local result_json_path="${3:-/root/soc-stack.json}"
   local mcp_config_path="${4:-/root/mcp-clients.json}"
 
-  secure_parent_dir "${out}"
   secure_dir "${SOC_STATE_DIR}"
 
   local checked_at
@@ -432,10 +431,12 @@ emit_health_report() {
       components: $components,
       artifacts: $artifacts,
       summary: $summary
-    }')"
+    }')" || {
+    printf 'cannot serialize health report\n' >&2
+    return 1
+  }
 
-  printf '%s\n' "${report}" > "${out}"
-  chmod 600 "${out}" 2>/dev/null || true
+  write_private_output "${out}" printf '%s\n' "${report}" || return 1
   printf '%s\n' "${report}"
 
   case "${overall}" in
@@ -460,7 +461,7 @@ run_health_report() {
   if [[ "${rc}" -eq 0 ]]; then
     msg_ok "health report: healthy (written to ${out})"
   else
-    msg_warn "health report: not healthy (written to ${out})"
+    msg_warn "health report: failed or reported an unhealthy status (output path: ${out})"
   fi
   return "${rc}"
 }
