@@ -9,7 +9,6 @@ stay aligned. Completed and abandoned items live in
 
 Correctness and reliability bugs queued for the next fix slice:
 
-- [#7](https://github.com/lidless-labs/soc-stack/issues/7) do not continue with a nonexistent Ubuntu template after download failure
 - [#9](https://github.com/lidless-labs/soc-stack/issues/9) integration assertions cannot authenticate against the redacted result JSON
 - [#10](https://github.com/lidless-labs/soc-stack/issues/10) validate static networking semantically in flag and manifest modes
 - [#11](https://github.com/lidless-labs/soc-stack/issues/11) honor explicitly supplied default-valued manifest overrides
@@ -21,10 +20,6 @@ Correctness and reliability bugs queued for the next fix slice:
 Enhancement backlog and smaller chores sized for single implementation slices:
 
 - [#8](https://github.com/lidless-labs/soc-stack/issues/8) harden the documented remote installer (checksums, pinned versions, correct org)
-- [#16](https://github.com/lidless-labs/soc-stack/issues/16) export a MITRE ATT&CK Navigator coverage layer for the deployed stack
-- [#17](https://github.com/lidless-labs/soc-stack/issues/17) opt-in post-install continuous health report
-- [#18](https://github.com/lidless-labs/soc-stack/issues/18) review and close the stale June operator report
-- [#19](https://github.com/lidless-labs/soc-stack/issues/19) move obsolete Hyper-V guidance out of installer gotchas
 
 ## Deferred
 
