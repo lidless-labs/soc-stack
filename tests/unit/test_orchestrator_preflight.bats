@@ -16,7 +16,15 @@ setup() {
 pveversion() { printf '%s\n' 'pve-manager/8.4.1/mock'; }
 
 ip() {
-  [[ "$*" == "link show ${AVAILABLE_BRIDGE}" ]]
+  case "$*" in
+    "link show ${AVAILABLE_BRIDGE}"|'link show up'|'link show lo'|'link show eth0') return 0 ;;
+    "-j -d link show dev ${AVAILABLE_BRIDGE}")
+      jq -n --arg name "${AVAILABLE_BRIDGE}" '[{ifname:$name, linkinfo:{info_kind:"bridge"}}]'
+      ;;
+    '-j -d link show dev eth0') printf '%s\n' '[{"ifname":"eth0","link_type":"ether"}]' ;;
+    '-j -d link show dev lo') printf '%s\n' '[{"ifname":"lo","link_type":"loopback"}]' ;;
+    *) return 1 ;;
+  esac
 }
 
 pvesm() {
@@ -118,4 +126,58 @@ write_manifest() {
   assert_success
   assert_line --partial '--rootfs pool-second:'
   [[ "$(cat "${STORAGE_CALLS}")" == 'status --content rootdir' ]]
+}
+
+
+@test "preflight rejects an ip link filter as a bridge name" {
+  run run_install --bridge up --dry-run
+  assert_failure 1
+  [[ ! -e "${TEMPLATE_CALLS}" ]]
+}
+
+@test "preflight rejects the loopback interface as a bridge" {
+  run run_install --bridge lo --dry-run
+  assert_failure 1
+  [[ ! -e "${TEMPLATE_CALLS}" ]]
+}
+
+@test "preflight rejects a non-bridge Ethernet interface" {
+  run run_install --bridge eth0 --dry-run
+  assert_failure 1
+  [[ ! -e "${TEMPLATE_CALLS}" ]]
+}
+
+@test "preflight rejects an interface name absent from the host" {
+  run run_install --bridge vmbr-missing --dry-run
+  assert_failure 1
+  [[ ! -e "${TEMPLATE_CALLS}" ]]
+}
+
+@test "preflight rejects a bridge name with trailing whitespace in the manifest" {
+  write_manifest $'vmbr0\n' pool-zfs
+  run run_install --manifest "${MANIFEST_FILE}" --dry-run
+  assert_failure 1
+  [[ ! -e "${TEMPLATE_CALLS}" ]]
+}
+
+@test "preflight rejects a CLI storage ID with a trailing newline" {
+  run run_install --storage $'pool-zfs\n' --dry-run
+  assert_failure 2
+  assert_line --partial 'storage'
+  [[ ! -e "${TEMPLATE_CALLS}" ]]
+}
+
+@test "preflight rejects a manifest storage ID with a trailing newline" {
+  write_manifest vmbr0 $'pool-zfs\n'
+  run run_install --manifest "${MANIFEST_FILE}" --dry-run
+  assert_failure 2
+  assert_line --partial 'storage'
+  [[ ! -e "${TEMPLATE_CALLS}" ]]
+}
+
+@test "an explicitly empty storage ID is rejected" {
+  run run_install --storage "" --dry-run
+  assert_failure 2
+  assert_line --partial 'storage'
+  [[ ! -e "${TEMPLATE_CALLS}" ]]
 }

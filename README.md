@@ -33,7 +33,7 @@ In a local terminal, omitting both `--components` and `--manifest` opens the com
 | --- | --- |
 | `--components LIST` | Select `all` or a comma-separated list of component IDs. |
 | `--preset NAME` | Select `minimal`, `standard` (default), or `production` resource allocations. |
-| `--bridge NAME`, `--storage NAME` | Select the bridge and container storage. The defaults are `vmbr0` and `local-lvm`. |
+| `--bridge NAME`, `--storage NAME` | Select the bridge and container storage. The bridge defaults to `vmbr0`. When no storage is specified, the installer selects the first active pool that supports `rootdir`. |
 | `--ip-mode MODE`, `--ip-range CIDR` | Use DHCP by default or select `static` with an address range such as `192.0.2.10/24`. |
 | `--manifest PATH` | Read the component selection, preset, and network settings from JSON. |
 | `--force`, `--no-integrate` | Redeploy selected components already marked deployed, or skip the integration phase, respectively. |

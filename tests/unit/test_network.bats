@@ -64,9 +64,10 @@ setup() {
 }
 
 @test "validate_bridge accepts existing bridge" {
-  MOCK_IP_LINK_SHOW="vmbr0: <BROADCAST,MULTICAST,UP,LOWER_UP>"
-  MOCK_IP_LINK_EXIT="0"
-  export MOCK_IP_LINK_SHOW MOCK_IP_LINK_EXIT
+  ip() {
+    [[ "$*" == '-j -d link show dev vmbr0' ]] || return 1
+    printf '%s\n' '[{"ifname":"vmbr0","linkinfo":{"info_kind":"bridge"}}]'
+  }
   run validate_bridge "vmbr0"
   assert_success
 }

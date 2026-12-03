@@ -116,7 +116,13 @@ parse_args() {
           --components)     OPT_COMPONENTS="$2"; OPT_COMPONENTS_SET="1" ;;
           --preset)         OPT_PRESET="$2" ;;
           --bridge)         OPT_BRIDGE="$2" ;;
-          --storage)        OPT_STORAGE="$2" ;;
+          --storage)
+            if [[ -z "$2" ]]; then
+              validation_error "--storage requires a Proxmox storage ID"
+              return 1
+            fi
+            OPT_STORAGE="$2"
+            ;;
           --ip-mode)        OPT_IP_MODE="$2" ;;
           --ip-range)       OPT_IP_RANGE="$2" ;;
           --vlan)           OPT_VLAN="$2" ;;
@@ -1014,9 +1020,18 @@ main() (
   # Validate the same network settings used by the deployment plan.
   local manifest bridge storage
   manifest="$(build_manifest)" || return 2
-  bridge="$(jq -r '.network.bridge' <<< "${manifest}")" || return 2
-  storage="$(jq -er '.network.storage | if . == null then "" else strings end' <<< "${manifest}")" || {
-    msg_error "manifest network.storage must be a string"
+  bridge="$(jq -er '.network.bridge | strings | select(test("[[:space:][:cntrl:]]") | not)' <<< "${manifest}")" || {
+    msg_error "manifest network.bridge must be an interface name without whitespace"
+    return 1
+  }
+  # Validate the JSON string before command substitution can strip newlines.
+  storage="$(jq -er '
+    .network.storage |
+    if . == null then ""
+    else strings | select(test("^[A-Za-z][A-Za-z0-9_.-]*[A-Za-z0-9]\\z"))
+    end
+  ' <<< "${manifest}")" || {
+    msg_error "manifest network.storage must be a valid Proxmox storage ID"
     return 2
   }
   check_bridge "${bridge}" || return 1
