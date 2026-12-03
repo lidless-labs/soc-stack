@@ -81,7 +81,7 @@ Flags:
   --mcp-config-out PATH MCP client config (default: /root/mcp-clients.json)
   --navigator-out PATH  ATT&CK Navigator coverage layer (default: /root/soc-stack-navigator.json)
   --log-file PATH       Log file (default: /var/log/soc-stack-install.log)
-  --dry-run             Validate + plan, do not deploy
+  --dry-run             Validate and print the plan without writing installer state
   --force               Redeploy completed components in their recorded LXCs.
                         Existing LXCs require a matching ownership tag.
   --no-integrate        Skip cross-component wiring
@@ -528,6 +528,11 @@ resolve_template() {
       awk '$1 ~ /:vztmpl\/ubuntu-22[.]04-standard_.*_amd64[.]tar[.](zst|gz|xz)$/ {print $1}' |
       newest_template)"
   fi
+  if [[ -z "${template}" && "${OPT_DRY_RUN:-0}" == "1" ]]; then
+    msg_info "[dry-run] would refresh the template index and download Ubuntu 22.04"
+    printf '%s\n' 'local:vztmpl/<ubuntu-22.04-template>'
+    return 0
+  fi
   if [[ -z "${template}" ]]; then
     msg_info "refreshing Ubuntu 22.04 template index"
     # pveam can report a refresh failure on stderr while returning success.
@@ -565,6 +570,26 @@ resolve_template() {
     fi
   fi
   printf '%s\n' "${template}"
+}
+
+# Record the guest before promoting its saved credential. Keep both recovery
+# files until the VMID and the matching root credential are in their final paths.
+record_component_lxc() {
+  local component="$1" vmid="$2" owner_tag="$3" preset="$4"
+  local staged_root="${SOC_SECRETS_DIR}/.pending/${owner_tag}.txt"
+  if ! state_update "${component}" --argjson vmid "${vmid}" --arg tag "${owner_tag}" \
+       --arg host "s3-${component}" --arg preset "${preset}" \
+       '{status: "failed", lxc: {vmid: $vmid, owner_tag: $tag, hostname: $host}, preset: $preset}'; then
+    msg_error "${component}: could not record newly created LXC ${vmid}"
+    return 1
+  fi
+  if [[ ! -s "${staged_root}" ]] ||
+     ! install -m 600 -- "${staged_root}" "${SOC_SECRETS_DIR}/${component}-lxc-root.txt"; then
+    msg_error "${component}: could not recover saved root credential for LXC ${vmid}"
+    return 1
+  fi
+  clear_state ".${component}-lxc-intent" || return 1
+  rm -f -- "${staged_root}"
 }
 
 # create_component_lxc <component> <vmid> <manifest> <index> <preset> <template cache variable>
@@ -614,27 +639,31 @@ create_component_lxc() {
     return 0
   fi
 
-  local rootpw uuid owner_tag tags
+  local rootpw uuid owner_tag
   if ! rootpw="$(gen_password 24)" || [[ "${#rootpw}" != 24 ]]; then
     msg_error "${component}: could not generate LXC root password"
     return 1
   fi
   read -r uuid < /proc/sys/kernel/random/uuid || return 1
   owner_tag="soc-stack-${uuid}"
-  tags="${owner_tag}${OPT_CI_TAG:+;${OPT_CI_TAG}}"
 
-  msg_info "creating LXC ${vmid} for ${component}"
-  lxc_create "${vmid}" "s3-${component}" "${cached_template}" "${pct_args[@]}" \
-    --tags "${tags}" --password "${rootpw}" || return 1
-
-  # The first step after create records the allocation, even if deploy fails.
-  if ! state_update "${component}" --argjson vmid "${vmid}" --arg tag "${owner_tag}" \
-       --arg host "s3-${component}" --arg preset "${preset}" \
-       '{status: "failed", lxc: {vmid: $vmid, owner_tag: $tag, hostname: $host}, preset: $preset}'; then
-    msg_error "${component}: could not record newly created LXC ${vmid}"
+  # Write an intent with the exact tag and VMID before creating the guest.
+  if ! SOC_SECRETS_DIR="${SOC_SECRETS_DIR}/.pending" store_secret "${owner_tag}" "${rootpw}"; then
+    msg_error "${component}: could not save LXC root credential"
     return 1
   fi
-  store_secret "${component}-lxc-root" "${rootpw}"
+  if ! state_update ".${component}-lxc-intent" --argjson vmid "${vmid}" --arg tag "${owner_tag}" \
+       '{vmid: $vmid, owner_tag: $tag}'; then
+    rm -f -- "${SOC_SECRETS_DIR}/.pending/${owner_tag}.txt"
+    return 1
+  fi
+
+  msg_info "creating LXC ${vmid} for ${component}"
+  SOC_LXC_OWNER_TAG="${owner_tag}" SOC_CI_TAG="${OPT_CI_TAG:-}" \
+    lxc_create "${vmid}" "s3-${component}" "${cached_template}" "${pct_args[@]}" \
+      --password "${rootpw}" || return 1
+
+  record_component_lxc "${component}" "${vmid}" "${owner_tag}" "${preset}"
 }
 
 # deploy_in_guest <component> <vmid> <preset>
@@ -719,29 +748,45 @@ deploy_one() {
   local component="$1" manifest="$2" index="$3" template_cache="$4"
   msg_info "==== ${component} ===="
 
-  if is_completed "${component}" && [[ "${OPT_FORCE}" != "1" ]]; then
-    msg_ok "${component} already deployed (state status=deployed); skipping"
-    return 0
+  local intent=".${component}-lxc-intent" record="${component}" field="lxc."
+  if [[ -e "$(state_file "${intent}")" ]]; then
+    record="${intent}"
+    field=""
   fi
 
   local preset vmid owner_tag
   preset="$(jq -r '.preset' <<< "${manifest}")" || return 1
-  vmid="$(state_get "${component}" lxc.vmid)" || return 1
-  local reuse=0
-  if [[ -n "${vmid}" ]]; then
+  vmid="$(state_get "${record}" "${field}vmid")" || return 1
+  local root_file="${SOC_SECRETS_DIR}/${component}-lxc-root.txt"
+
+  if [[ "${record}" == "${component}" ]] &&
+     is_completed "${component}" && [[ "${OPT_FORCE}" != "1" ]]; then
+    if [[ -n "${vmid}" && ! -s "${root_file}" ]]; then
+      msg_error "${component}: missing saved root credential for LXC ${vmid}"
+      return 1
+    fi
+    msg_ok "${component} already deployed (state status=deployed); skipping"
+    return 0
+  fi
+
+  local reuse=0 expected_hostname=""
+  if [[ -n "${vmid}" || "${record}" == "${intent}" ]]; then
     if [[ ! "${vmid}" =~ ^[1-9][0-9]*$ ]]; then
       msg_error "${component}: invalid recorded LXC ID"
       return 1
     fi
-    if lxc_exists "${vmid}"; then
-      owner_tag="$(state_get "${component}" lxc.owner_tag)" || return 1
-      if [[ "${owner_tag}" != soc-stack-* ]] || ! lxc_has_tag "${vmid}" "${owner_tag}"; then
-        msg_error "${component}: cannot verify ownership of recorded LXC ${vmid}"
+    owner_tag="$(state_get "${record}" "${field}owner_tag")" || return 1
+    if [[ "${record}" == "${intent}" ]]; then
+      if [[ ! "${owner_tag}" =~ ^soc-stack-[0-9a-f-]+$ ]]; then
+        msg_error "${component}: invalid recovery tag for LXC ${vmid}"
         return 1
       fi
-      if [[ "${OPT_DRY_RUN}" == "1" ]]; then
-        msg_info "[dry-run] would redeploy in LXC ${vmid}"
-        return 0
+      expected_hostname="s3-${component}"
+    fi
+    if lxc_exists "${vmid}"; then
+      if [[ "${owner_tag}" != soc-stack-* ]] || ! lxc_has_tag "${vmid}" "${owner_tag}" "${expected_hostname}"; then
+        msg_error "${component}: cannot verify ownership of recorded LXC ${vmid}"
+        return 1
       fi
       reuse=1
     else
@@ -759,9 +804,27 @@ deploy_one() {
   fi
 
   if (( reuse )); then
+    if [[ "${record}" == "${intent}" ]]; then
+      root_file="${SOC_SECRETS_DIR}/.pending/${owner_tag}.txt"
+    fi
+    if [[ ! -s "${root_file}" ]]; then
+      msg_error "${component}: missing saved root credential for LXC ${vmid}"
+      return 1
+    fi
+    if [[ "${OPT_DRY_RUN}" == "1" ]]; then
+      msg_info "[dry-run] would redeploy in LXC ${vmid}"
+      return 0
+    fi
     msg_info "reusing LXC ${vmid} for ${component}"
-    state_set "${component}" status failed || return 1
+    if [[ "${record}" == "${intent}" ]]; then
+      record_component_lxc "${component}" "${vmid}" "${owner_tag}" "${preset}" || return 1
+    else
+      state_set "${component}" status failed || return 1
+    fi
   else
+    if [[ "${record}" == "${intent}" && "${OPT_DRY_RUN}" != "1" ]]; then
+      clear_state "${intent}" && rm -f -- "${SOC_SECRETS_DIR}/.pending/${owner_tag}.txt" || return 1
+    fi
     local vmid_start
     vmid_start="$(jq -r '.vmid_start // 0' <<< "${manifest}")" || return 1
     [[ "${vmid_start}" != "0" ]] || vmid_start=200
@@ -810,6 +873,17 @@ integrate_all() {
       msg_info "skipping integrate.sh for ${comp_name} (not deployed)"
       continue
     fi
+    local vmid owner_tag
+    if ! vmid="$(state_get "${comp_name}" lxc.vmid)" ||
+       ! owner_tag="$(state_get "${comp_name}" lxc.owner_tag)" ||
+       [[ ! "${vmid}" =~ ^[1-9][0-9]*$ || "${owner_tag}" != soc-stack-* ]] ||
+       ! lxc_has_tag "${vmid}" "${owner_tag}"; then
+      msg_error "${comp_name}: skipping integration because LXC ownership could not be verified"
+      state_set "${comp_name}" integration.status failed ||
+        msg_error "${comp_name}: could not record failed integration"
+      failures=$((failures + 1))
+      continue
+    fi
     msg_info "running ${comp_name}/integrate.sh"
     if SOC_STATE_DIR="${SOC_STATE_DIR}" "${f}"; then
       state_set "${comp_name}" "integration.status" "integrated"
@@ -838,31 +912,35 @@ main() (
   source_libs
   check_root || return 1
 
-  # Hold the lock through deployment, integration, and result publication.
-  # The main subshell closes the descriptor on every exit path.
-  local lock_fd lock_status
-  if ! command -v flock >/dev/null ||
-     ! mkdir -p "${SOC_STATE_DIR}" ||
-     ! exec {lock_fd}>>"${SOC_STATE_DIR}/.install.lock"; then
-    msg_error "cannot open installer lock in ${SOC_STATE_DIR}"
-    return 1
-  fi
-  flock -n -E 6 "${lock_fd}" || {
-    lock_status="$?"
-    if [[ "${lock_status}" == 6 ]]; then
-      msg_error "another installer is already running for ${SOC_STATE_DIR}"
-      return 6
+  if [[ "${OPT_DRY_RUN}" == "1" ]]; then
+    export SOC_LOG_FILE=/dev/null
+  else
+    # Hold the lock through deployment, integration, and result publication.
+    # The main subshell closes the descriptor on every exit path.
+    local lock_fd lock_status
+    if ! command -v flock >/dev/null ||
+       ! mkdir -p "${SOC_STATE_DIR}" ||
+       ! exec {lock_fd}>>"${SOC_STATE_DIR}/.install.lock"; then
+      msg_error "cannot open installer lock in ${SOC_STATE_DIR}"
+      return 1
     fi
-    msg_error "cannot acquire installer lock in ${SOC_STATE_DIR}"
-    return 1
-  }
+    flock -n -E 6 "${lock_fd}" || {
+      lock_status="$?"
+      if [[ "${lock_status}" == 6 ]]; then
+        msg_error "another installer is already running for ${SOC_STATE_DIR}"
+        return 6
+      fi
+      msg_error "cannot acquire installer lock in ${SOC_STATE_DIR}"
+      return 1
+    }
+  fi
 
   maybe_pick_components || return 2
   msg_info "soc-stack v${SOC_STACK_VERSION} starting"
 
   # Pre-flight
   check_proxmox_version || return 1
-  bootstrap_deps      || return 1
+  [[ "${OPT_DRY_RUN}" == "1" ]] || bootstrap_deps || return 1
   check_deps          || return 1
   check_bridge "${OPT_BRIDGE}" || return 1
   if [[ -n "${OPT_STORAGE}" ]]; then
@@ -897,14 +975,18 @@ main() (
       deploy_successes=$((deploy_successes + 1))
     else
       msg_error "${component} deployment failed"
-      state_set "${component}" status failed ||
-        msg_error "${component}: could not record failed state"
+      if [[ "${OPT_DRY_RUN}" != "1" ]]; then
+        state_set "${component}" status failed ||
+          msg_error "${component}: could not record failed state"
+      fi
       deploy_failures=$((deploy_failures + 1))
     fi
     component_index=$((component_index + 1))
   done
 
   exit_status="$(deploy_exit_status "${deploy_failures}" "${deploy_successes}")"
+
+  [[ "${OPT_DRY_RUN}" != "1" ]] || return "${exit_status}"
 
   # Integration phase
   local integrate_ok=1

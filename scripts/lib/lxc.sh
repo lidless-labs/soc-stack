@@ -28,21 +28,27 @@ lxc_create() {
     return 1
   fi
 
+  local tags="${SOC_LXC_OWNER_TAG:-}"
+  if [[ -n "${SOC_CI_TAG:-}" ]]; then
+    tags="${tags:+${tags};}${SOC_CI_TAG}"
+  fi
+  [[ -z "${tags}" ]] || set -- "$@" --tags "${tags}"
   pct create "${vmid}" "${template}" --hostname "${hostname}" "$@"
 }
 
-# lxc_has_tag <vmid> <tag>
-# Checks for an exact tag in the Proxmox container config.
+# lxc_has_tag <vmid> <tag> [hostname]
+# Checks for an exact tag and, if supplied, a matching configured hostname.
 lxc_has_tag() {
   local config
   config="$(pct config "$1")" || return 1
-  awk -v tag="$2" '
+  awk -v tag="$2" -v hostname="${3:-}" '
+    /^hostname: / { configured_hostname = $2 }
     /^tags: / {
       sub(/^tags: /, "")
       count = split($0, tags, /[;,[:space:]]+/)
       for (i = 1; i <= count; i++) if (tags[i] == tag) found = 1
     }
-    END { exit !found }
+    END { exit !(found && (hostname == "" || hostname == configured_hostname)) }
   ' <<< "${config}"
 }
 

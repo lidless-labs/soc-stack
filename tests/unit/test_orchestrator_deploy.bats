@@ -18,7 +18,10 @@ setup() {
   check_deps() { :; }
   check_bridge() { :; }
   check_storage() { :; }
-  qm() { echo VMID; }
+  qm() {
+    echo VMID
+    [[ "${FAIL_STEP}" != qm-list ]]
+  }
   resolve_template() {
     [[ "${FAIL_STEP}" != template ]] || return 1
     echo 'local:vztmpl/mock.tar.zst'
@@ -53,7 +56,7 @@ pct() {
       for config in "${BATS_TEST_TMPDIR}/guests/"*; do
         [[ -f "${config}" ]] && printf '%s %s\n' "${config##*/}" running
       done
-      return 0
+      [[ "${FAIL_STEP}" != pct-list ]]
       ;;
     status)
       [[ -f "${guest}" && "${FAIL_STEP}" != status ]] || return 1
@@ -64,10 +67,22 @@ pct() {
     create)
       [[ "${FAIL_STEP}" != create && ! -f "${guest}" ]] || return 1
       shift 3
-      touch "${guest}"
+      local tags="" hostname="" supplied_password=""
       while (( $# )); do
-        if [[ "$1" == --tags ]]; then printf 'tags: extra;%s\n' "$2" > "${guest}"; fi
+        case "$1" in
+          --tags) [[ -z "${tags}" ]] || return 1; tags="$2" ;;
+          --hostname) hostname="$2" ;;
+          --password) supplied_password="$2" ;;
+        esac
         shift
+      done
+      printf 'hostname: %s\ntags: extra;%s\n' "${hostname}" "${tags}" > "${guest}"
+      # Record whether the same credential was already on disk at create time.
+      local file
+      for file in "${SOC_SECRETS_DIR}/.pending/"*.txt "${SOC_SECRETS_DIR}/example-lxc-root.txt"; do
+        if [[ -s "${file}" && "$(cat "${file}")" == "${supplied_password}" ]]; then
+          touch "${BATS_TEST_TMPDIR}/credential-before-create"
+        fi
       done
       ;;
     start) [[ "${FAIL_STEP}" != start ]] ;;
@@ -287,4 +302,107 @@ assert_failed_install() {
   owner_tag="$(state_get example lxc.owner_tag)"
   [[ -n "${owner_tag}" ]]
   grep -Fx "tags: extra;${owner_tag};soc-stack-ci-fixture" "${BATS_TEST_TMPDIR}/guests/7000"
+}
+
+@test "review: credential and ownership intent survive a failed VMID state write" {
+  FAIL_STEP=allocation-write
+  mv() {
+    if [[ "${FAIL_STEP}" == allocation-write && "${*: -1}" == "$(state_file example)" ]] &&
+       jq -e '.lxc.vmid != null' "${*: -2:1}" >/dev/null; then
+      return 1
+    fi
+    command mv "$@"
+  }
+  run run_install
+  assert_failed_install
+  assert_output --partial 'could not record newly created LXC 7000'
+  [[ -e "${BATS_TEST_TMPDIR}/credential-before-create" ]]
+  [[ -z "$(state_get example lxc.vmid)" ]]
+  local owner_tag original
+  owner_tag="$(state_get .example-lxc-intent owner_tag)"
+  original="$(SOC_SECRETS_DIR="${SOC_SECRETS_DIR}/.pending" get_secret "${owner_tag}")"
+
+  FAIL_STEP=""
+  local config="${BATS_TEST_TMPDIR}/guests/7000"
+  sed -i 's/^hostname: s3-example$/hostname: unrelated/' "${config}"
+  run run_install
+  assert_failed_install
+  assert_output --partial 'cannot verify ownership of recorded LXC 7000'
+  [[ "$(grep -c '^create ' "${PCT_CALLS}")" == 1 ]]
+  sed -i 's/^hostname: unrelated$/hostname: s3-example/' "${config}"
+
+  run run_install
+  assert_success
+  [[ "$(grep -c '^create ' "${PCT_CALLS}")" == 1 ]]
+  [[ "$(state_get example lxc.vmid)" == 7000 ]]
+  [[ -n "${original}" && "$(get_secret example-lxc-root)" == "${original}" ]]
+  [[ ! -e "$(state_file .example-lxc-intent)" ]]
+}
+
+@test "review: credential storage failure stops before guest creation" {
+  store_secret() { return 1; }
+  run run_install
+  assert_failed_install
+  run grep -Eq '^create ' "${PCT_CALLS}"
+  assert_failure 1
+}
+
+@test "review: an allocated guest without a saved root credential fails on rerun" {
+  run run_install
+  assert_success
+  rm -- "${SOC_SECRETS_DIR}/example-lxc-root.txt"
+  run run_install
+  assert_failed_install
+  assert_output --partial 'missing saved root credential for LXC 7000'
+  run run_install --force
+  assert_failed_install
+  [[ "$(grep -c '^create ' "${PCT_CALLS}")" == 1 ]]
+}
+
+@test "review: force dry-run preserves state on an ownership mismatch" {
+  state_set example status deployed
+  state_set example lxc.vmid 7000
+  echo 'tags: unrelated' > "${BATS_TEST_TMPDIR}/guests/7000"
+  local before
+  before="$(cat "$(state_file example)")"
+  run run_install --force --dry-run
+  assert_failure 3
+  [[ "$(cat "$(state_file example)")" == "${before}" ]]
+  [[ ! -e "${SOC_STATE_DIR}/.install.lock" && ! -e "${BATS_TEST_TMPDIR}/result.json" ]]
+}
+
+@test "review: successful dry-run skips integrations and dependency installs" {
+  bootstrap_deps() { touch "${BATS_TEST_TMPDIR}/bootstrapped"; }
+  integrate_all() { touch "${BATS_TEST_TMPDIR}/integrated"; }
+  run run_install --dry-run
+  assert_success
+  [[ ! -e "${BATS_TEST_TMPDIR}/bootstrapped" && ! -e "${BATS_TEST_TMPDIR}/integrated" ]]
+  [[ ! -e "${BATS_TEST_TMPDIR}/result.json" && ! -e "${SOC_STATE_DIR}/.install.lock" ]]
+}
+
+@test "review: an error listing containers aborts before allocating a VMID" {
+  FAIL_STEP=pct-list
+  run run_install
+  assert_failed_install
+  run grep -Eq '^create ' "${PCT_CALLS}"
+  assert_failure 1
+}
+
+@test "review: an error listing VMs aborts before allocating a VMID" {
+  FAIL_STEP=qm-list
+  run run_install
+  assert_failed_install
+  run grep -Eq '^create ' "${PCT_CALLS}"
+  assert_failure 1
+}
+
+@test "review: integration rejects an unowned target before invoking its script" {
+  run run_install
+  assert_success
+  echo 'tags: unrelated' > "${BATS_TEST_TMPDIR}/guests/7000"
+  printf '#!/usr/bin/env bash\ntouch "%s"\n' "${BATS_TEST_TMPDIR}/integrated" > "${COMPONENTS_DIR}/example/integrate.sh"
+  chmod +x "${COMPONENTS_DIR}/example/integrate.sh"
+  run integrate_all
+  assert_failure
+  [[ ! -e "${BATS_TEST_TMPDIR}/integrated" ]]
 }
