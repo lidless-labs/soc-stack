@@ -25,6 +25,7 @@ EOF
   jq -e '.components | contains(["wazuh","misp"])' <<< "${out}"
   jq -e '.preset == "production"' <<< "${out}"
   jq -e '.network.bridge == "vmbr5"' <<< "${out}"
+  jq -e '.network.storage == "fast-lvm"' <<< "${out}"
   jq -e '.vmid_start == 7000' <<< "${out}"
 }
 
@@ -42,6 +43,85 @@ EOF
   out="$(build_manifest)"
   jq -e '.preset == "production"' <<< "${out}"   # CLI override wins
   jq -e '.components | contains(["wazuh"])' <<< "${out}"   # manifest preserved
+}
+
+write_override_manifest() {
+  mfile="${BATS_TEST_TMPDIR}/overrides.json"
+  jq -n --arg mode "${1:-dhcp}" '{
+    components: ["wazuh"],
+    preset: "production",
+    network: {
+      bridge: "vmbr5",
+      storage: "fast-lvm",
+      ip_mode: $mode,
+      ip_range: "192.0.2.10/24",
+      gateway: "192.0.2.1",
+      vlan: "120"
+    },
+    vmid_start: 7000
+  }' > "${mfile}"
+}
+
+build_with_flags() (
+  parse_args --manifest "${mfile}" "$@" || return 1
+  build_manifest
+)
+
+assert_default_override() {
+  local flag="$1" value="$2" manifest_check="$3" override_check="$4"
+  run build_with_flags
+  assert_success
+  jq -e "${manifest_check}" <<< "${output}"
+
+  run build_with_flags "${flag}" "${value}"
+  assert_success
+  jq -e "${override_check}" <<< "${output}"
+
+  run build_with_flags "${flag}=${value}"
+  assert_success
+  jq -e "${override_check}" <<< "${output}"
+}
+
+@test "manifest override honors explicit --components all" {
+  write_override_manifest
+  assert_default_override --components all '.components == ["wazuh"]' \
+    '.components == ["wazuh","thehive-cortex","misp","zeek-suricata","dashboards","mcp"]'
+}
+
+@test "manifest override honors explicit --preset standard" {
+  write_override_manifest
+  assert_default_override --preset standard '.preset == "production"' '.preset == "standard"'
+}
+
+@test "manifest override honors explicit --bridge vmbr0" {
+  write_override_manifest
+  assert_default_override --bridge vmbr0 '.network.bridge == "vmbr5"' '.network.bridge == "vmbr0"'
+}
+
+@test "manifest override honors explicit --ip-mode dhcp" {
+  write_override_manifest static
+  source_lib network
+  assert_default_override --ip-mode dhcp '.network.ip_mode == "static"' '.network.ip_mode == "dhcp"'
+}
+
+@test "manifest override honors explicit empty --ip-range" {
+  write_override_manifest
+  assert_default_override --ip-range "" '.network.ip_range == "192.0.2.10/24"' '.network.ip_range == ""'
+}
+
+@test "manifest override honors explicit empty --gateway" {
+  write_override_manifest
+  assert_default_override --gateway "" '.network.gateway == "192.0.2.1"' '.network.gateway == ""'
+}
+
+@test "manifest override honors explicit empty --vlan" {
+  write_override_manifest
+  assert_default_override --vlan "" '.network.vlan == "120"' '.network.vlan == ""'
+}
+
+@test "manifest override honors explicit --vmid-start 0" {
+  write_override_manifest
+  assert_default_override --vmid-start 0 '.vmid_start == 7000' '.vmid_start == 0'
 }
 
 @test "manifest mode rejects malformed JSON" {

@@ -18,6 +18,7 @@ COMPONENTS_DIR="${SCRIPT_DIR}/components"
 # shellcheck disable=SC2034
 OPT_COMPONENTS="all"
 OPT_COMPONENTS_SET="0"
+declare -gA CLI_VALUE_FLAGS=()
 # shellcheck disable=SC2034
 OPT_PRESET="standard"
 # shellcheck disable=SC2034
@@ -78,7 +79,7 @@ Flags:
   --gateway ADDRESS     IPv4 gateway, required for static mode
   --vlan TAG            Optional VLAN tag (1-4094)
   --vmid-start N        First VMID to allocate (default: next free)
-  --manifest PATH       JSON manifest (alternative to flags)
+  --manifest PATH       JSON manifest; explicit flags override its fields
   --state-dir PATH      State directory (default: /var/lib/soc-stack)
   --json-out PATH       Result JSON (default: /root/soc-stack.json)
   --mcp-config-out PATH MCP client config (default: /root/mcp-clients.json)
@@ -149,6 +150,7 @@ parse_args() {
           --mcp-bind-host)  OPT_MCP_BIND_HOST="${value}" ;;
           --health-report-out) OPT_HEALTH_REPORT_OUT="${value}" ;;
         esac
+        CLI_VALUE_FLAGS["${flag}"]=1
         ;;
       *)
         case "$1" in
@@ -394,9 +396,8 @@ validate_manifest_values() {
 # build_manifest
 # Returns a manifest JSON document on stdout.
 #
-# If OPT_MANIFEST is set, reads that file as the base and merges any non-default
-# CLI overrides on top (only flags the user explicitly set override the manifest;
-# default values do not).
+# If OPT_MANIFEST is set, reads that file as the base and applies explicitly
+# supplied CLI flags, including flags whose values match the defaults.
 #
 # If OPT_MANIFEST is unset, constructs the manifest from OPT_* globals as before.
 #
@@ -414,33 +415,35 @@ build_manifest() {
       return 1
     fi
 
-    # Apply user-set CLI overrides. We detect "user set" by comparing OPT_* to
-    # the documented defaults. Only non-default OPT_* values override.
-    if [[ "${OPT_COMPONENTS}" != "all" ]]; then
-      manifest="$(jq --arg v "${OPT_COMPONENTS}" '.components = ($v | split(","))' <<< "${manifest}")"
+    if [[ "${CLI_VALUE_FLAGS[--components]:-0}" == "1" ]]; then
+      if [[ "${OPT_COMPONENTS}" == "all" ]]; then
+        manifest="$(jq '.components = $ARGS.positional' --args "${COMPONENTS_KNOWN[@]}" <<< "${manifest}")"
+      else
+        manifest="$(jq --arg v "${OPT_COMPONENTS}" '.components = ($v | split(","))' <<< "${manifest}")"
+      fi
     fi
-    if [[ "${OPT_PRESET}" != "standard" ]]; then
+    if [[ "${CLI_VALUE_FLAGS[--preset]:-0}" == "1" ]]; then
       manifest="$(jq --arg v "${OPT_PRESET}" '.preset = $v' <<< "${manifest}")"
     fi
-    if [[ "${OPT_BRIDGE}" != "vmbr0" ]]; then
+    if [[ "${CLI_VALUE_FLAGS[--bridge]:-0}" == "1" ]]; then
       manifest="$(jq --arg v "${OPT_BRIDGE}" '.network.bridge = $v' <<< "${manifest}")"
     fi
-    if [[ -n "${OPT_STORAGE}" ]]; then
+    if [[ "${CLI_VALUE_FLAGS[--storage]:-0}" == "1" ]]; then
       manifest="$(jq --arg v "${OPT_STORAGE}" '.network.storage = $v' <<< "${manifest}")"
     fi
-    if [[ "${OPT_IP_MODE}" != "dhcp" ]]; then
+    if [[ "${CLI_VALUE_FLAGS[--ip-mode]:-0}" == "1" ]]; then
       manifest="$(jq --arg v "${OPT_IP_MODE}" '.network.ip_mode = $v' <<< "${manifest}")"
     fi
-    if [[ -n "${OPT_IP_RANGE}" ]]; then
+    if [[ "${CLI_VALUE_FLAGS[--ip-range]:-0}" == "1" ]]; then
       manifest="$(jq --arg v "${OPT_IP_RANGE}" '.network.ip_range = $v' <<< "${manifest}")"
     fi
-    if [[ -n "${OPT_GATEWAY}" ]]; then
+    if [[ "${CLI_VALUE_FLAGS[--gateway]:-0}" == "1" ]]; then
       manifest="$(jq --arg v "${OPT_GATEWAY}" '.network.gateway = $v' <<< "${manifest}")"
     fi
-    if [[ -n "${OPT_VLAN}" ]]; then
+    if [[ "${CLI_VALUE_FLAGS[--vlan]:-0}" == "1" ]]; then
       manifest="$(jq --arg v "${OPT_VLAN}" '.network.vlan = $v' <<< "${manifest}")"
     fi
-    if [[ "${OPT_VMID_START}" != "0" ]]; then
+    if [[ "${CLI_VALUE_FLAGS[--vmid-start]:-0}" == "1" ]]; then
       manifest="$(jq --argjson v "${OPT_VMID_START}" '.vmid_start = $v' <<< "${manifest}")"
     fi
     manifest="$(jq \

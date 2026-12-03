@@ -48,7 +48,7 @@ In a local terminal, omitting both `--components` and `--manifest` opens the com
 | `--ip-mode MODE` | Use `dhcp` (default) or `static`. |
 | `--ip-range CIDR`, `--gateway ADDRESS` | Set the first IPv4 address and prefix, and the gateway. Both are required for static mode. |
 | `--vlan TAG` | Tag the container network interface with a VLAN ID from 1 to 4094. |
-| `--manifest PATH` | Read the component selection, preset, and network settings from JSON. |
+| `--manifest PATH` | Read the component selection, preset, and network settings from JSON. Flags given on the command line override the matching manifest fields, even when the flag value equals the default. |
 | `--force`, `--no-integrate` | Redeploy selected components already marked deployed, or skip the integration phase, respectively. |
 | `--health-report` | Check an existing installation and emit a read-only health summary. |
 | `--help` | Show the full option list, including output paths. |
