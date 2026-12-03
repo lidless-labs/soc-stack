@@ -40,18 +40,33 @@ case "${cmd}" in
     fi
     ;;
   install)
-    for arg in "$@"; do
-      [[ "${arg}" != "${HOST_FIXTURE}/runner-home/"* ]] || exit 97
-    done
-    # Verify ownership flags in the log, then copy without chown on this mock host.
-    args=()
+    # Model the operations used by the bootstrap without invoking host install.
+    directory=0
+    mode=
     while (( $# )); do
       case "$1" in
-        -o|-g) shift 2 ;;
-        *) args+=("$1"); shift ;;
+        -d) directory=1; shift ;;
+        -m) mode="$2"; shift 2 ;;
+        -o|-g) [[ "$2" == root ]] || exit 97; shift 2 ;;
+        -*) exit 97 ;;
+        *) break ;;
       esac
     done
-    /usr/bin/install "${args[@]}"
+    dest="${!#}"
+    [[ -n "${mode}" && "${dest}" == "${HOST_FIXTURE}/"* &&
+       "${dest}" != "${HOST_FIXTURE}/runner-home/"* ]] || exit 97
+    if (( directory )); then
+      [[ $# -eq 1 ]] || exit 97
+      mkdir -p -- "${dest}"
+    else
+      [[ $# -eq 2 ]] || exit 97
+      if [[ "$1" == /dev/stdin ]]; then
+        cat > "${dest}"
+      else
+        cat -- "$1" > "${dest}"
+      fi
+    fi
+    chmod -- "${mode}" "${dest}"
     ;;
   *) ;;
 esac
@@ -94,5 +109,6 @@ MOCK
   assert_failure
   assert_output --partial 'did not pass sshd validation'
   [ "$(cat "${dropin}")" = 'previous config' ]
-  ! grep -q '^systemctl ' "${SETUP_CALLS}"
+  grep -Fxq 'sshd -t' "${SETUP_CALLS}"
+  ! grep -Eq '^(sshd -T |systemctl )' "${SETUP_CALLS}"
 }
