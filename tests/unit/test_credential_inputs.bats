@@ -6,6 +6,7 @@ setup() {
   export SOC_STATE_DIR="${BATS_TEST_TMPDIR}/state-root"
   export SOC_SECRETS_DIR="${SOC_STATE_DIR}/secrets"
   export FIXTURE="${BATS_TEST_TMPDIR}/fixture"
+  SPECIAL_CREDENTIAL=$'fixture-"double"-\'single\'-\\backslash\nsecond-line'
   export TMPDIR="${FIXTURE}/tmp"
   mkdir -p "${SOC_STATE_DIR}/state" "${SOC_SECRETS_DIR}" "${FIXTURE}/bin" "${TMPDIR}"
   chmod 700 "${SOC_SECRETS_DIR}"
@@ -50,6 +51,8 @@ case "${name}" in
             @*)
               header_file="${2#@}"
               [[ "$(stat -c '%a' "${header_file}")" == 600 ]]
+              header_dir="${header_file%/*}"
+              printf '%s\t%s\n' "$(stat -c '%a' "${header_dir}")" "${header_dir}" >> "${FIXTURE}/header-dirs"
               auth="$(cat "${header_file}")" ;;
             Authorization:*) auth="$2" ;;
           esac
@@ -68,13 +71,16 @@ case "${name}" in
         printf '%s' "${auth}" > "${FIXTURE}/th-${method}-header"
         if [[ "${method}" == PUT ]]; then
           printf '%s' "${body}" > "${FIXTURE}/th-body"
+          if [[ -e "${FIXTURE}/reject-request" ]]; then exit 22; fi
         else
           printf '%s' '{"servers":[]}'
         fi ;;
       */users/edit/1)
         printf '%s' "${auth}" > "${FIXTURE}/misp-post-header"
         printf '%s' "${body}" > "${FIXTURE}/misp-body" ;;
-      */users/view/me) printf '%s' "${auth}" > "${FIXTURE}/misp-get-header" ;;
+      */users/view/me)
+        printf '%s' "${auth}" > "${FIXTURE}/misp-get-header"
+        if [[ -e "${FIXTURE}/reject-request" ]]; then exit 22; fi ;;
       */users/heartbeat|*/gpg) ;;
       *) exit 99 ;;
     esac ;;
@@ -89,13 +95,38 @@ STUB
 }
 
 assert_fixture_off_argv() {
-  local value
+  local value encoded arg
+  local -a args
+  mapfile -d '' -t args < "${FIXTURE}/argv"
   for value in "$@"; do
-    if grep -aFq -- "${value}" "${FIXTURE}/argv"; then
-      echo 'Fixture credential found in recorded arguments' >&2
-      return 1
-    fi
+    encoded="$("${REAL_JQ}" -cn --arg value "${value}" '$value')"
+    encoded="${encoded:1:-1}"
+    for arg in "${args[@]}"; do
+      if [[ "${arg}" == *"${value}"* || "${arg}" == *"${encoded}"* ]]; then
+        echo 'Fixture credential found in recorded arguments' >&2
+        return 1
+      fi
+    done
   done
+}
+
+assert_header_cleanup() {
+  local -a directories
+  mapfile -t directories < "${FIXTURE}/header-dirs"
+  assert_equal "${#directories[@]}" 2
+  assert_equal "${directories[0]}" "${directories[1]}"
+  local mode dir
+  IFS=$'\t' read -r mode dir <<< "${directories[0]}"
+  assert_equal "${mode}" 700
+  assert_equal "${dir%/*}" "${TMPDIR}"
+  [[ ! -e "${dir}" ]]
+}
+
+prepare_thehive() {
+  "${REAL_JQ}" -n --arg key "${SPECIAL_CREDENTIAL}" '{
+    thehive: {url:"http://192.0.2.1", api_key:"fixture-thehive-key"},
+    cortex: {url:"http://192.0.2.2", api_key:$key}
+  }' > "${SOC_STATE_DIR}/state/thehive-cortex.json"
 }
 
 prepare_misp() {
@@ -105,24 +136,21 @@ prepare_misp() {
       -e "s|/etc/|${FIXTURE}/etc/|g" \
       "${REPO_ROOT}/scripts/components/misp/deploy.sh" > "${FIXTURE}/deploy.sh"
   export FIXTURE_MISP_KEY=fixture0123456789fixture0123456789test42
-  printf '%s\n' fixture-misp-password > "${SOC_SECRETS_DIR}/misp-admin.txt"
+  printf '%s\n' "${SPECIAL_CREDENTIAL}" > "${SOC_SECRETS_DIR}/misp-admin.txt"
   chmod 600 "${SOC_SECRETS_DIR}/misp-admin.txt"
 }
 
 @test "TheHive integration passes credentials through request input" {
-  cat > "${SOC_STATE_DIR}/state/thehive-cortex.json" <<'JSON'
-{"thehive":{"url":"http://192.0.2.1","api_key":"fixture-thehive-key"},
- "cortex":{"url":"http://192.0.2.2","api_key":"fixture-cortex-key"}}
-JSON
+  prepare_thehive
   run bash "${REPO_ROOT}/scripts/components/thehive-cortex/integrate.sh"
   assert_success
   [[ "$(cat "${FIXTURE}/th-GET-header")" == 'Authorization: Bearer fixture-thehive-key' ]]
   [[ "$(cat "${FIXTURE}/th-PUT-header")" == 'Authorization: Bearer fixture-thehive-key' ]]
-  "${REAL_JQ}" -e '.servers == [
-    {name:"S3-CORTEX", url:"http://192.0.2.2", auth:{type:"bearer", key:"fixture-cortex-key"}}
+  "${REAL_JQ}" -e --arg key "${SPECIAL_CREDENTIAL}" '.servers == [
+    {name:"S3-CORTEX", url:"http://192.0.2.2", auth:{type:"bearer", key:$key}}
   ]' "${FIXTURE}/th-body" >/dev/null
-  assert_fixture_off_argv fixture-thehive-key fixture-cortex-key
-  [[ -z "$(ls -A "${TMPDIR}")" ]]
+  assert_fixture_off_argv fixture-thehive-key "${SPECIAL_CREDENTIAL}"
+  assert_header_cleanup
 }
 
 @test "MISP refresh reads persisted credentials for its state" {
@@ -132,10 +160,10 @@ JSON
   touch "${FIXTURE}/running"
   run bash "${FIXTURE}/deploy.sh"
   assert_success
-  "${REAL_JQ}" -e --arg key "${FIXTURE_MISP_KEY}" \
-    '.status == "deployed" and .api_key == $key and .admin_password == "fixture-misp-password"' \
+  "${REAL_JQ}" -e --arg key "${FIXTURE_MISP_KEY}" --arg password "${SPECIAL_CREDENTIAL}" \
+    '.status == "deployed" and .api_key == $key and .admin_password == $password' \
     "${SOC_STATE_DIR}/state/misp.json" >/dev/null
-  assert_fixture_off_argv fixture-misp-password "${FIXTURE_MISP_KEY}"
+  assert_fixture_off_argv "${SPECIAL_CREDENTIAL}" "${FIXTURE_MISP_KEY}"
 }
 
 @test "MISP fresh deploy passes credentials through request and state input" {
@@ -144,13 +172,14 @@ JSON
   assert_success
   [[ "$(cat "${FIXTURE}/misp-post-header")" == "Authorization: ${FIXTURE_MISP_KEY}" ]]
   [[ "$(cat "${FIXTURE}/misp-get-header")" == "Authorization: ${FIXTURE_MISP_KEY}" ]]
-  "${REAL_JQ}" -e '.password == "fixture-misp-password" and .confirm_password == .password' \
+  "${REAL_JQ}" -e --arg password "${SPECIAL_CREDENTIAL}" \
+    '.password == $password and .confirm_password == $password' \
     "${FIXTURE}/misp-body" >/dev/null
-  "${REAL_JQ}" -e --arg key "${FIXTURE_MISP_KEY}" \
-    '.status == "deployed" and .api_key == $key and .admin_password == "fixture-misp-password"' \
+  "${REAL_JQ}" -e --arg key "${FIXTURE_MISP_KEY}" --arg password "${SPECIAL_CREDENTIAL}" \
+    '.status == "deployed" and .api_key == $key and .admin_password == $password' \
     "${SOC_STATE_DIR}/state/misp.json" >/dev/null
-  assert_fixture_off_argv fixture-misp-password "${FIXTURE_MISP_KEY}"
-  [[ -z "$(ls -A "${TMPDIR}")" ]]
+  assert_fixture_off_argv "${SPECIAL_CREDENTIAL}" "${FIXTURE_MISP_KEY}"
+  assert_header_cleanup
 }
 
 @test "MCP deploy preserves persisted and generated endpoint tokens in state" {
@@ -166,26 +195,44 @@ PROXY
       -e "s|/usr/share/keyrings/|${FIXTURE}/keyrings/|g" \
       -e "s|/usr/local/bin/mcp-proxy|${FIXTURE}/bin/mcp-proxy|g" \
       "${REPO_ROOT}/scripts/components/mcp/deploy.sh" > "${FIXTURE}/deploy.sh"
-  printf '%s\n' fixture-mcp-token > "${SOC_SECRETS_DIR}/mcp-wazuh-token.txt"
+  printf '%s\n' "${SPECIAL_CREDENTIAL}" > "${SOC_SECRETS_DIR}/mcp-wazuh-token.txt"
   chmod 600 "${SOC_SECRETS_DIR}/mcp-wazuh-token.txt"
   run env NODE_MAJOR_VERSION=22 bash "${FIXTURE}/deploy.sh"
   assert_success
-  "${REAL_JQ}" -e '
+  "${REAL_JQ}" -e --arg token "${SPECIAL_CREDENTIAL}" '
     .status == "deployed" and (.mcp_endpoints | length) == 7 and
-    (.mcp_endpoints[] | select(.name == "wazuh") | .token == "fixture-mcp-token") and
+    (.mcp_endpoints[] | select(.name == "wazuh") | .token == $token) and
     all(.mcp_endpoints[] | select(.name != "wazuh"); .token == "fixture-generated") and
     (.services | length) == 7' "${SOC_STATE_DIR}/state/mcp.json" >/dev/null
-  assert_fixture_off_argv fixture-mcp-token fixture-generated
+  assert_fixture_off_argv "${SPECIAL_CREDENTIAL}" fixture-generated
 }
 
 @test "Final JSON preserves explicitly requested credentials through jq input" {
   source_lib logging
   source_lib json-out
-  cat > "${SOC_STATE_DIR}/state/misp.json" <<'JSON'
-{"status":"deployed","admin_password":"fixture-report-password"}
-JSON
+  "${REAL_JQ}" -n --arg password "${SPECIAL_CREDENTIAL}" \
+    '{status:"deployed", admin_password:$password}' > "${SOC_STATE_DIR}/state/misp.json"
   local out="${BATS_TEST_TMPDIR}/report.json"
   emit_final_json "${out}" 1
-  "${REAL_JQ}" -e '.components[0].admin_password == "fixture-report-password"' "${out}" >/dev/null
-  assert_fixture_off_argv fixture-report-password
+  "${REAL_JQ}" -e --arg password "${SPECIAL_CREDENTIAL}" \
+    '.components[0].admin_password == $password' "${out}" >/dev/null
+  assert_fixture_off_argv "${SPECIAL_CREDENTIAL}"
+}
+
+@test "TheHive removes the private header directory after a rejected update" {
+  prepare_thehive
+  touch "${FIXTURE}/reject-request"
+  run bash "${REPO_ROOT}/scripts/components/thehive-cortex/integrate.sh"
+  assert_failure 1
+  assert_output --partial 'Cortex link config failed'
+  assert_header_cleanup
+}
+
+@test "MISP removes the private header directory after failed API verification" {
+  prepare_misp
+  touch "${FIXTURE}/reject-request"
+  run bash "${FIXTURE}/deploy.sh"
+  assert_failure 1
+  assert_output --partial 'MISP API key verification failed after rotation'
+  assert_header_cleanup
 }

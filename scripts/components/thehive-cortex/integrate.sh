@@ -25,9 +25,10 @@ if [[ -z "${thehive_url}" || -z "${thehive_key}" || -z "${cortex_url}" || -z "${
   exit 1
 fi
 
-auth_header="$(mktemp)"
-trap 'rm -f -- "${auth_header}"' EXIT
-printf 'Authorization: Bearer %s\n' "${thehive_key}" > "${auth_header}"
+auth_dir="$(mktemp -d)"
+trap 'rm -rf -- "${auth_dir}"' EXIT
+auth_header="${auth_dir}/authorization"
+(umask 0077; printf 'Authorization: Bearer %s\n' "${thehive_key}" > "${auth_header}")
 
 # TheHive -> Cortex connector config (admin API)
 # TheHive 5 API: POST /api/config/cortex with the Cortex server entry.

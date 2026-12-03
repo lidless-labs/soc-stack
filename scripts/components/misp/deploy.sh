@@ -238,9 +238,10 @@ log "API key obtained (${#MISP_API_KEY} chars)"
 # POST /users/edit/1 with JSON body, Authorization: <api_key> header.
 # Persisted before rotation so a crash mid-rotation is recoverable on re-run.
 MISP_ADMIN_PASS="$(get_or_create_secret misp-admin)"
-auth_header="$(mktemp)"
-trap 'rm -f -- "${auth_header}"' EXIT
-printf 'Authorization: %s\n' "${MISP_API_KEY}" > "${auth_header}"
+auth_dir="$(mktemp -d)"
+trap 'rm -rf -- "${auth_dir}"' EXIT
+auth_header="${auth_dir}/authorization"
+(umask 0077; printf 'Authorization: %s\n' "${MISP_API_KEY}" > "${auth_header}")
 
 log "rotating admin password"
 printf '%s' "${MISP_ADMIN_PASS}" | jq -Rs '{password: ., confirm_password: .}' \
@@ -259,7 +260,7 @@ curl -skf "https://localhost/users/view/me" \
   -o /dev/null \
   || write_failed "MISP API key verification failed after rotation"
 
-rm -f -- "${auth_header}"
+rm -rf -- "${auth_dir}"
 trap - EXIT
 
 # --- Persist secrets ---
