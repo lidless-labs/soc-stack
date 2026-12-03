@@ -134,19 +134,31 @@ fi
 write_env mitre "MITRE_DATA_DIR=/opt/soc-mcp/mitre-mcp/data"
 log "wired mitre-mcp"
 
-# --- rapid7 + sophos: only wire if user supplied creds via env on the host ---
-# These are commercial APIs; users provide creds via /etc/soc-stack/rapid7.env or sophos.env
-if mcp_server_selected rapid7 && [[ -f /etc/soc-stack/rapid7.env ]]; then
-  # shellcheck disable=SC1091
-  . /etc/soc-stack/rapid7.env
-  write_env rapid7 "RAPID7_URL=${RAPID7_URL:-}" "RAPID7_API_KEY=${RAPID7_API_KEY:-}"
-  log "wired rapid7-mcp from /etc/soc-stack/rapid7.env"
-fi
-if mcp_server_selected sophos && [[ -f /etc/soc-stack/sophos.env ]]; then
-  # shellcheck disable=SC1091
-  . /etc/soc-stack/sophos.env
-  write_env sophos "SOPHOS_CLIENT_ID=${SOPHOS_CLIENT_ID:-}" "SOPHOS_CLIENT_SECRET=${SOPHOS_CLIENT_SECRET:-}"
-  log "wired sophos-mcp from /etc/soc-stack/sophos.env"
-fi
+# Read provider credentials as literal assignments. Ignore other keys and
+# malformed lines, and let a later assignment replace an earlier one.
+wire_provider_env() {
+  local server="$1" first_key="$2" second_key="$3"
+  local file="/etc/soc-stack/${server}.env"
+  mcp_server_selected "${server}" && [[ -f "${file}" ]] || return 0
+
+  local line key value
+  local -A values=()
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    [[ "${line}" =~ ^([A-Z_][A-Z0-9_]*)=(.*)$ ]] || continue
+    key="${BASH_REMATCH[1]}"
+    [[ "${key}" == "${first_key}" || "${key}" == "${second_key}" ]] || continue
+    value="${BASH_REMATCH[2]}"
+    if [[ "${value}" == \'*\' || "${value}" == \"*\" ]]; then
+      value="${value:1:-1}"
+    fi
+    values["${key}"]="${value}"
+  done < "${file}"
+
+  write_env "${server}" "${first_key}=${values[${first_key}]-}" "${second_key}=${values[${second_key}]-}"
+  log "wired ${server}-mcp from ${file}"
+}
+
+wire_provider_env rapid7 RAPID7_URL RAPID7_API_KEY
+wire_provider_env sophos SOPHOS_CLIENT_ID SOPHOS_CLIENT_SECRET
 
 log "mcp integration phase complete"

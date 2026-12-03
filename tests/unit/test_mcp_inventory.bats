@@ -461,3 +461,24 @@ STUB
   grep -q '^MCP_PROXY_AUTH_TOKEN=cc33$' "${env_file}"
   [[ "$(stat -c '%a' "${env_file}")" == 600 ]]
 }
+
+@test "provider integration reads only literal KEY=VALUE data for each selected server" {
+  make_mcp_fixture
+  mkdir -p "${MCP_FIXTURE}/env"
+  cat > "${SOC_STATE_DIR}/state/mcp.json" <<'EOF_STATE'
+{"status":"deployed","lxc":{"vmid":9999},"mcp_endpoints":[{"name":"rapid7"},{"name":"sophos"}]}
+EOF_STATE
+  cat > "${MCP_FIXTURE}/credentials/rapid7.env" <<'EOF_RAPID7'
+# comment
+RAPID7_URL='https://192.0.2.1'
+ RAPID7_URL=https://198.51.100.1
+RAPID7_API_KEY="fixture-${PROVIDER_SUFFIX}=key"
+SOPHOS_CLIENT_SECRET=wrong-provider
+EOF_RAPID7
+  printf '%s' "SOPHOS_CLIENT_ID='fixture-id'" > "${MCP_FIXTURE}/credentials/sophos.env"
+
+  run env PROVIDER_SUFFIX=expanded SOPHOS_CLIENT_SECRET=ambient bash "${MCP_FIXTURE}/scripts/integrate.sh"
+  assert_success
+  [[ "$(cat "${MCP_FIXTURE}/env/rapid7.env")" == $'RAPID7_URL=https://192.0.2.1\nRAPID7_API_KEY=fixture-${PROVIDER_SUFFIX}=key' ]]
+  [[ "$(cat "${MCP_FIXTURE}/env/sophos.env")" == $'SOPHOS_CLIENT_ID=fixture-id\nSOPHOS_CLIENT_SECRET=' ]]
+}
