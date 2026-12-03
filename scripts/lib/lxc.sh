@@ -17,18 +17,33 @@ lxc_running() {
 }
 
 # lxc_create <vmid> <hostname> <template> [extra pct args...]
-# Idempotent: if VMID already exists, returns 0 immediately.
+# Existing guests are handled by the caller after checking recorded ownership.
 lxc_create() {
   local vmid="$1"; shift
   local hostname="$1"; shift
   local template="$1"; shift
 
   if lxc_exists "${vmid}"; then
-    msg_info "LXC ${vmid} already exists, skipping create"
-    return 0
+    msg_error "LXC ${vmid} already exists. Refusing to create over it."
+    return 1
   fi
 
   pct create "${vmid}" "${template}" --hostname "${hostname}" "$@"
+}
+
+# lxc_has_tag <vmid> <tag>
+# Checks for an exact tag in the Proxmox container config.
+lxc_has_tag() {
+  local config
+  config="$(pct config "$1")" || return 1
+  awk -v tag="$2" '
+    /^tags: / {
+      sub(/^tags: /, "")
+      count = split($0, tags, /[;,[:space:]]+/)
+      for (i = 1; i <= count; i++) if (tags[i] == tag) found = 1
+    }
+    END { exit !found }
+  ' <<< "${config}"
 }
 
 # lxc_start <vmid>
@@ -71,9 +86,9 @@ lxc_push_script() {
   local helper
   for helper in "$(dirname "${local_path}")"/*.lib.sh; do
     [[ -f "${helper}" ]] || continue
-    pct push "${vmid}" "${helper}" "$(dirname "${remote_path}")/$(basename "${helper}")"
+    pct push "${vmid}" "${helper}" "$(dirname "${remote_path}")/$(basename "${helper}")" || return 1
   done
-  pct push "${vmid}" "${local_path}" "${remote_path}"
+  pct push "${vmid}" "${local_path}" "${remote_path}" || return 1
   pct exec "${vmid}" -- chmod +x "${remote_path}"
 }
 

@@ -1,0 +1,290 @@
+#!/usr/bin/env bats
+
+load helpers/load.bash
+
+setup() {
+  export SOC_STATE_DIR="${BATS_TEST_TMPDIR}/install"
+  export SOC_LOG_FILE="${BATS_TEST_TMPDIR}/soc-stack.log"
+  source "${REPO_ROOT}/scripts/install.sh"
+  OPT_STATE_DIR="${SOC_STATE_DIR}"
+  OPT_LOG_FILE="${SOC_LOG_FILE}"
+  source_libs
+
+  # Use the real orchestration, state, and LXC helpers with no host access.
+  source_libs() { :; }
+  check_root() { :; }
+  check_proxmox_version() { :; }
+  bootstrap_deps() { :; }
+  check_deps() { :; }
+  check_bridge() { :; }
+  check_storage() { :; }
+  qm() { echo VMID; }
+  resolve_template() {
+    [[ "${FAIL_STEP}" != template ]] || return 1
+    echo 'local:vztmpl/mock.tar.zst'
+  }
+  sleep() { :; }
+  gen_password() {
+    [[ "${FAIL_STEP}" != password ]] || return 1
+    # Fresh values make a mistaken credential rotation observable.
+    printf '%024d' "$(wc -l < "${PCT_CALLS}")"
+  }
+
+  COMPONENTS_KNOWN=(example)
+  COMPONENTS_DIR="${BATS_TEST_TMPDIR}/components"
+  mkdir -p "${COMPONENTS_DIR}/example" "${SOC_STATE_DIR}" "${BATS_TEST_TMPDIR}/guests"
+  printf '#!/usr/bin/env bash\necho --cores 1\n' > "${COMPONENTS_DIR}/example/lxc-spec.sh"
+  chmod +x "${COMPONENTS_DIR}/example/lxc-spec.sh"
+  touch "${COMPONENTS_DIR}/example/"{deploy.sh,verify.sh,shared.lib.sh}
+  PCT_CALLS="${BATS_TEST_TMPDIR}/pct-calls"
+  touch "${PCT_CALLS}"
+  FAIL_STEP=""
+  GUEST_STATUS=deployed
+}
+
+pct() {
+  local guest="${BATS_TEST_TMPDIR}/guests/${2:-}"
+  # Record action and VMID without capturing the password argument.
+  printf '%s %s\n' "$1" "${2:-}" >> "${PCT_CALLS}"
+  case "$1" in
+    list)
+      echo VMID
+      local config
+      for config in "${BATS_TEST_TMPDIR}/guests/"*; do
+        [[ -f "${config}" ]] && printf '%s %s\n' "${config##*/}" running
+      done
+      return 0
+      ;;
+    status)
+      [[ -f "${guest}" && "${FAIL_STEP}" != status ]] || return 1
+      if [[ "${FAIL_STEP}" == start ]]; then echo 'status: stopped'
+      else echo 'status: running'; fi
+      ;;
+    config) cat "${guest}" ;;
+    create)
+      [[ "${FAIL_STEP}" != create && ! -f "${guest}" ]] || return 1
+      shift 3
+      touch "${guest}"
+      while (( $# )); do
+        if [[ "$1" == --tags ]]; then printf 'tags: extra;%s\n' "$2" > "${guest}"; fi
+        shift
+      done
+      ;;
+    start) [[ "${FAIL_STEP}" != start ]] ;;
+    push)
+      [[ "${FAIL_STEP}" != push || "$3" != */shared.lib.sh ]]
+      ;;
+    pull)
+      [[ "${FAIL_STEP}" != pull ]] || return 1
+      printf '{"status":"%s","url":"http://192.0.2.10"}\n' "${GUEST_STATUS}" > "$4"
+      ;;
+    exec)
+      case "$4" in
+        mkdir) [[ "${FAIL_STEP}" != mkdir ]] ;;
+        ping) [[ "${FAIL_STEP}" != ping ]] ;;
+        env) [[ "${FAIL_STEP}" != deploy ]] ;;
+        test) [[ "${FAIL_STEP}" != missing-state ]] ;;
+        bash)
+          if [[ "$5" == */example-verify.sh ]]; then
+            [[ "${FAIL_STEP}" != verify ]] || return 1
+            [[ "$(state_get example status)" != deployed || "${FAIL_STEP}" != early-status ]]
+          fi
+          ;;
+        hostname) echo 192.0.2.10 ;;
+      esac
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+run_install() {
+  main --components example --vmid-start 7000 --non-interactive --no-integrate \
+    --state-dir "${SOC_STATE_DIR}" --log-file "${SOC_LOG_FILE}" \
+    --json-out "${BATS_TEST_TMPDIR}/result.json" \
+    --mcp-config-out "${BATS_TEST_TMPDIR}/mcp.json" --navigator-out "" "$@"
+}
+
+assert_failed_install() {
+  assert_failure 3
+  [[ "$(state_get example status)" == failed ]]
+}
+
+@test "failed create stops before start, push, or exec" {
+  FAIL_STEP=create
+  run run_install
+  refute_line --partial 'deployed successfully'
+  [[ "$(tail -1 "${PCT_CALLS}")" == 'create 7000' ]]
+  assert_failed_install
+  [[ ! -e "${SOC_SECRETS_DIR}/example-lxc-root.txt" ]]
+}
+
+@test "VMID collision between allocation and create leaves unowned guest untouched" {
+  next_vmid() { echo 7000; }
+  echo 'tags: unrelated' > "${BATS_TEST_TMPDIR}/guests/7000"
+  run run_install
+  [[ "$(cat "${PCT_CALLS}")" == 'status 7000' ]]
+  assert_failed_install
+  [[ ! -e "${SOC_SECRETS_DIR}/example-lxc-root.txt" ]]
+}
+
+@test "failed start preserves allocation and stops before guest exec" {
+  FAIL_STEP=start
+  run run_install
+  [[ "$(tail -1 "${PCT_CALLS}")" == 'start 7000' ]]
+  assert_failed_install
+  [[ "$(state_get example lxc.vmid)" == 7000 ]]
+  [[ -n "$(state_get example lxc.owner_tag)" ]]
+}
+
+@test "network failure stops before script upload" {
+  FAIL_STEP=ping
+  run run_install
+  assert_failed_install
+  run grep -Eq '^push ' "${PCT_CALLS}"
+  assert_failure 1
+}
+
+@test "guest directory creation failure stops before script upload" {
+  FAIL_STEP=mkdir
+  run run_install
+  assert_failed_install
+  run grep -Eq '^push ' "${PCT_CALLS}"
+  assert_failure 1
+}
+
+@test "failed helper upload stops before publishing the deploy script" {
+  FAIL_STEP=push
+  run run_install
+  [[ "$(grep -c '^push ' "${PCT_CALLS}")" == 1 ]]
+  [[ "$(tail -1 "${PCT_CALLS}")" == 'push 7000' ]]
+  assert_failed_install
+}
+
+@test "failed deploy retries on the recorded tagged guest with its original root credential" {
+  FAIL_STEP=deploy
+  run run_install
+  assert_failed_install
+  local original
+  original="$(get_secret example-lxc-root)"
+  FAIL_STEP=""
+  run run_install
+  assert_success
+  [[ "$(grep -c '^create ' "${PCT_CALLS}")" == 1 ]]
+  [[ "$(state_get example lxc.vmid)" == 7000 ]]
+  [[ "$(get_secret example-lxc-root)" == "${original}" && -n "${original}" ]]
+}
+
+@test "force redeploys the same tagged guest without needing a template" {
+  run run_install
+  assert_success
+  FAIL_STEP=template
+  run run_install --force
+  assert_success
+  [[ "$(grep -c '^create ' "${PCT_CALLS}")" == 1 ]]
+  [[ "$(state_get example lxc.vmid)" == 7000 ]]
+}
+
+@test "force refuses to reuse an existing guest with a different ownership tag" {
+  run run_install
+  assert_success
+  echo 'tags: unrelated' > "${BATS_TEST_TMPDIR}/guests/7000"
+  : > "${PCT_CALLS}"
+  run run_install --force
+  assert_failed_install
+  run grep -Eq '^(create|start|exec|push|pull) ' "${PCT_CALLS}"
+  assert_failure 1
+}
+
+@test "an unavailable recorded guest status does not trigger replacement" {
+  run run_install
+  assert_success
+  FAIL_STEP=status
+  : > "${PCT_CALLS}"
+  run run_install --force
+  assert_failed_install
+  run grep -Eq '^(create|start|exec|push|pull) ' "${PCT_CALLS}"
+  assert_failure 1
+}
+
+@test "a missing recorded guest gets a fresh allocation and marker" {
+  run run_install
+  assert_success
+  local original_tag
+  original_tag="$(state_get example lxc.owner_tag)"
+  rm "${BATS_TEST_TMPDIR}/guests/7000"
+  run run_install --force --vmid-start 7001
+  assert_success
+  assert_output --partial 'recorded LXC 7000 is missing'
+  [[ "$(state_get example lxc.vmid)" == 7001 ]]
+  [[ "$(state_get example lxc.owner_tag)" != "${original_tag}" ]]
+}
+
+@test "failed state pull stops before verify and retains the recorded allocation" {
+  FAIL_STEP=pull
+  run run_install
+  [[ "$(tail -1 "${PCT_CALLS}")" == 'pull 7000' ]]
+  assert_failed_install
+  [[ "$(state_get example lxc.vmid)" == 7000 ]]
+}
+
+@test "missing guest state is a deployment failure" {
+  FAIL_STEP=missing-state
+  run run_install
+  assert_failed_install
+}
+
+@test "orchestrator records deployed only after verify" {
+  FAIL_STEP=early-status
+  run run_install
+  assert_success
+  [[ "$(state_get example status)" == deployed ]]
+}
+
+@test "orchestrator sets deployed even when guest payload has a different status" {
+  GUEST_STATUS=failed
+  run run_install
+  assert_success
+  [[ "$(state_get example status)" == deployed ]]
+}
+
+@test "concurrent installer exits 6 before accessing Proxmox" {
+  local fd
+  exec {fd}>"${SOC_STATE_DIR}/.install.lock"
+  flock "${fd}"
+  run run_install
+  assert_failure 6
+  assert_output --partial 'another installer is already running'
+  [[ ! -s "${PCT_CALLS}" ]]
+}
+
+@test "password generation failure stops before storing a credential or creating a guest" {
+  FAIL_STEP=password
+  run run_install
+  assert_failed_install
+  [[ ! -e "${SOC_SECRETS_DIR}/example-lxc-root.txt" ]]
+  run grep -Eq '^create ' "${PCT_CALLS}"
+  assert_failure 1
+}
+
+@test "failure to persist the VMID stops before any provisioning of the guest" {
+  mv() {
+    if [[ "${*: -1}" == "$(state_file example)" ]] &&
+       jq -e '.lxc.vmid != null' "${*: -2:1}" >/dev/null; then
+      return 1
+    fi
+    command mv "$@"
+  }
+  run run_install
+  [[ "$(tail -1 "${PCT_CALLS}")" == 'create 7000' ]]
+  assert_failed_install
+}
+
+@test "creation can carry both the component owner and CI run tags" {
+  OPT_CI_TAG=soc-stack-ci-fixture
+  run run_install
+  assert_success
+  local owner_tag
+  owner_tag="$(state_get example lxc.owner_tag)"
+  [[ -n "${owner_tag}" ]]
+  grep -Fx "tags: extra;${owner_tag};soc-stack-ci-fixture" "${BATS_TEST_TMPDIR}/guests/7000"
+}

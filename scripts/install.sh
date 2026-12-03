@@ -82,7 +82,8 @@ Flags:
   --navigator-out PATH  ATT&CK Navigator coverage layer (default: /root/soc-stack-navigator.json)
   --log-file PATH       Log file (default: /var/log/soc-stack-install.log)
   --dry-run             Validate + plan, do not deploy
-  --force               Redeploy even if state shows complete
+  --force               Redeploy completed components in their recorded LXCs.
+                        Existing LXCs require a matching ownership tag.
   --no-integrate        Skip cross-component wiring
   --non-interactive     Hard-fail on prompts (auto when stdin not a tty)
   --include-secrets-json
@@ -92,6 +93,9 @@ Flags:
   --health-report-out PATH
                          Health report file (default: <state-dir>/health-report.json)
   --version             Print version and exit
+
+Exit codes:
+  6  Another installer holds the lock for the selected state directory.
 EOF
 }
 
@@ -563,92 +567,87 @@ resolve_template() {
   printf '%s\n' "${template}"
 }
 
-# deploy_one <component> <manifest_json> <index> <template>
-# Returns 0 if deployed (or already-deployed), non-zero on failure.
-deploy_one() {
-  local component="$1"
-  local manifest="$2"
-  local index="$3"
-  local template="$4"
+# create_component_lxc <component> <vmid> <manifest> <index> <preset> <template cache variable>
+create_component_lxc() {
+  local component="$1" vmid="$2" manifest="$3" index="$4" preset="$5"
+  local -n cached_template="$6"
+  local bridge storage ip_mode
+  bridge="$(jq -r '.network.bridge' <<< "${manifest}")" || return 1
+  storage="$(jq -r '.network.storage // "local-lvm"' <<< "${manifest}")" || return 1
+  ip_mode="$(jq -r '.network.ip_mode' <<< "${manifest}")" || return 1
 
-  msg_info "==== ${component} ===="
-
-  if is_completed "${component}" && [[ "${OPT_FORCE}" != "1" ]]; then
-    msg_ok "${component} already deployed (state status=deployed); skipping"
-    return 0
+  # Resolve once per run, and only if a component needs a new guest.
+  if [[ ! -v cached_template ]]; then
+    if ! cached_template="$(resolve_template "${storage}")"; then
+      cached_template=""
+    fi
   fi
+  [[ -n "${cached_template}" ]] || return 1
 
-  local preset bridge storage ip_mode
-  preset="$(jq -r '.preset' <<< "${manifest}")"
-  bridge="$(jq -r '.network.bridge' <<< "${manifest}")"
-  storage="$(jq -r '.network.storage // "local-lvm"' <<< "${manifest}")"
-  ip_mode="$(jq -r '.network.ip_mode' <<< "${manifest}")"
-
-  # Get a VMID
-  local vmid_start vmid
-  vmid_start="$(jq -r '.vmid_start' <<< "${manifest}")"
-  if [[ "${vmid_start}" == "0" ]] || [[ -z "${vmid_start}" ]]; then
-    vmid="$(next_vmid 200)"
-  else
-    vmid="$(next_vmid "${vmid_start}")"
-  fi
-
-  # Build network config
   local net_config="name=eth0,bridge=${bridge}"
   case "${ip_mode}" in
-    dhcp)   net_config+=",ip=dhcp" ;;
+    dhcp) net_config+=",ip=dhcp" ;;
     static)
       local ip_range ip
-      ip_range="$(jq -r '.network.ip_range' <<< "${manifest}")"
+      ip_range="$(jq -r '.network.ip_range' <<< "${manifest}")" || return 1
       if ! ip="$(allocate_ip "${ip_range}" "${index}")"; then
         msg_error "${component}: static IP allocation failed for ${ip_range} index ${index}"
-        state_set "${component}" status "failed"
         return 1
       fi
       net_config+=",ip=${ip}"
       ;;
   esac
 
-  # Get LXC spec from component
   local spec_lines
-  spec_lines="$( SOC_PRESET="${preset}" \
-                 SOC_NETWORK_CONFIG="${net_config}" \
-                 SOC_STORAGE="${storage}" \
-                 "${COMPONENTS_DIR}/${component}/lxc-spec.sh" )"
+  spec_lines="$(SOC_PRESET="${preset}" SOC_NETWORK_CONFIG="${net_config}" SOC_STORAGE="${storage}" \
+    "${COMPONENTS_DIR}/${component}/lxc-spec.sh")" || return 1
 
-  # Create LXC
-  msg_info "creating LXC ${vmid} for ${component}"
-  local pct_args=()
+  local pct_args=() line parts
   while IFS= read -r line; do
     [[ -n "${line}" ]] || continue
-    local part_arr=()
-    read -r -a part_arr <<< "${line}"
-    pct_args+=("${part_arr[@]}")
+    read -r -a parts <<< "${line}"
+    pct_args+=("${parts[@]}")
   done <<< "${spec_lines}"
 
   if [[ "${OPT_DRY_RUN}" == "1" ]]; then
-    msg_info "[dry-run] would: pct create ${vmid} ${template} --hostname s3-${component} ${pct_args[*]} --password ***"
+    msg_info "[dry-run] would: pct create ${vmid} ${cached_template} --hostname s3-${component} ${pct_args[*]} --password ***"
     return 0
   fi
 
-  # Generate root password only when an LXC will actually be created.
-  local rootpw
-  rootpw="$(gen_password 24)"
+  local rootpw uuid owner_tag tags
+  if ! rootpw="$(gen_password 24)" || [[ "${#rootpw}" != 24 ]]; then
+    msg_error "${component}: could not generate LXC root password"
+    return 1
+  fi
+  read -r uuid < /proc/sys/kernel/random/uuid || return 1
+  owner_tag="soc-stack-${uuid}"
+  tags="${owner_tag}${OPT_CI_TAG:+;${OPT_CI_TAG}}"
+
+  msg_info "creating LXC ${vmid} for ${component}"
+  lxc_create "${vmid}" "s3-${component}" "${cached_template}" "${pct_args[@]}" \
+    --tags "${tags}" --password "${rootpw}" || return 1
+
+  # The first step after create records the allocation, even if deploy fails.
+  if ! state_update "${component}" --argjson vmid "${vmid}" --arg tag "${owner_tag}" \
+       --arg host "s3-${component}" --arg preset "${preset}" \
+       '{status: "failed", lxc: {vmid: $vmid, owner_tag: $tag, hostname: $host}, preset: $preset}'; then
+    msg_error "${component}: could not record newly created LXC ${vmid}"
+    return 1
+  fi
   store_secret "${component}-lxc-root" "${rootpw}"
+}
 
-  lxc_create "${vmid}" "s3-${component}" "${template}" "${pct_args[@]}" --password "${rootpw}"
-  lxc_start "${vmid}"
+# deploy_in_guest <component> <vmid> <preset>
+deploy_in_guest() (
+  local component="$1" vmid="$2" preset="$3"
+  lxc_start "${vmid}" || return 1
   msg_info "waiting for LXC ${vmid} network"
-  lxc_wait_network "${vmid}"
+  lxc_wait_network "${vmid}" || return 1
+  pct exec "${vmid}" -- mkdir -p "${SOC_STATE_DIR}/state" "${SOC_SECRETS_DIR}" || return 1
 
-  # Create state dirs INSIDE the LXC (no bind-mount; orchestrator pulls back after)
-  pct exec "${vmid}" -- mkdir -p "${SOC_STATE_DIR}/state" "${SOC_SECRETS_DIR}"
-
-  # Push and run deploy.sh
   msg_info "running ${component}/deploy.sh inside LXC ${vmid}"
   local remote_deploy="/tmp/${component}-deploy.sh"
-  lxc_push_script "${vmid}" "${COMPONENTS_DIR}/${component}/deploy.sh" "${remote_deploy}"
-
+  lxc_push_script "${vmid}" "${COMPONENTS_DIR}/${component}/deploy.sh" "${remote_deploy}" || return 1
   if ! pct exec "${vmid}" -- env \
       SOC_STATE_DIR="${SOC_STATE_DIR}" \
       SOC_COMPONENT="${component}" \
@@ -659,58 +658,120 @@ deploy_one() {
       SOC_MCP_EXTRA_SERVERS="${SOC_MCP_EXTRA_SERVERS:-0}" \
       bash "${remote_deploy}"; then
     msg_error "${component} deploy.sh failed"
-    state_set "${component}" status "failed"
     return 1
   fi
 
-  # Pull deploy outputs from the LXC into the host state dir
-  mkdir -p "${SOC_STATE_DIR}/state" "${SOC_SECRETS_DIR}"
-  local in_lxc_state="${SOC_STATE_DIR}/state/${component}.json"
-  if pct exec "${vmid}" -- test -f "${in_lxc_state}"; then
-    pct pull "${vmid}" "${in_lxc_state}" "${SOC_STATE_DIR}/state/${component}.json"
-  fi
-  # Pull any per-component secret files (best-effort)
-  while IFS= read -r remote; do
-    [[ -n "${remote}" ]] || continue
-    local fname
-    fname="$(basename "${remote}")"
-    pct pull "${vmid}" "${remote}" "${SOC_SECRETS_DIR}/${fname}" 2>/dev/null || true
-  done < <(pct exec "${vmid}" -- bash -c "ls \"${SOC_SECRETS_DIR}\"/* 2>/dev/null" || true)
+  # Keep guest output separate from the authoritative host state until verify.
+  local stage remote_state="${SOC_STATE_DIR}/state/${component}.json"
+  stage="$(mktemp -d "${SOC_STATE_DIR}/.deploy.XXXXXX")" || return 1
+  trap 'rm -rf -- "${stage}"' EXIT
+  pct exec "${vmid}" -- test -f "${remote_state}" || return 1
+  pct pull "${vmid}" "${remote_state}" "${stage}/state.json" || return 1
+  jq -es 'length == 1 and (.[0] | type == "object")' "${stage}/state.json" >/dev/null || return 1
 
-  # Persist LXC info into host state now (after pull, so we merge on top)
-  state_set "${component}" "lxc.vmid" "${vmid}"
-  state_set "${component}" "lxc.hostname" "s3-${component}"
-  state_set "${component}" "preset" "${preset}"
+  local remote_secrets remote filename
+  remote_secrets="$(pct exec "${vmid}" -- bash -c '
+    cd -- "$1" || exit 1
+    for file in *; do
+      if [[ -f "${file}" ]]; then printf "%s\n" "${file}"; fi
+    done
+  ' list-secrets "${SOC_SECRETS_DIR}")" || return 1
+  mkdir "${stage}/secrets" || return 1
+  while IFS= read -r filename; do
+    # LXC root credentials belong solely to the host.
+    [[ -n "${filename}" && "${filename}" != */* && "${filename}" != *-lxc-root.txt ]] || continue
+    remote="${SOC_SECRETS_DIR}/${filename}"
+    pct pull "${vmid}" "${remote}" "${stage}/secrets/${filename}" || return 1
+  done <<< "${remote_secrets}"
 
-  # Run verify.sh
   msg_info "verifying ${component}"
   local remote_verify="/tmp/${component}-verify.sh"
-  lxc_push_script "${vmid}" "${COMPONENTS_DIR}/${component}/verify.sh" "${remote_verify}"
-  local retries=3
-  local i=0
-  while (( i < retries )); do
+  lxc_push_script "${vmid}" "${COMPONENTS_DIR}/${component}/verify.sh" "${remote_verify}" || return 1
+  local attempt
+  for attempt in 1 2 3; do
     if pct exec "${vmid}" -- bash "${remote_verify}" "${SOC_STATE_DIR}"; then
       break
     fi
-    i=$((i + 1))
-    msg_warn "verify attempt ${i}/${retries} failed for ${component}, retrying in 30s"
+    if (( attempt == 3 )); then
+      msg_error "${component} verify.sh failed after ${attempt} attempts"
+      return 1
+    fi
+    msg_warn "verify attempt ${attempt}/3 failed for ${component}, retrying in 30s"
     sleep 30
   done
-  if (( i >= retries )); then
-    msg_error "${component} verify.sh failed after ${retries} attempts"
-    state_set "${component}" status "failed"
-    return 1
-  fi
 
-  # Refresh state with the post-deploy IP
   local ip
-  ip="$(lxc_ip "${vmid}")"
-  if [[ -n "${ip}" ]]; then
-    state_set "${component}" "lxc.ip" "${ip}"
+  ip="$(lxc_ip "${vmid}")" || return 1
+  for filename in "${stage}/secrets/"*; do
+    [[ -f "${filename}" ]] || continue
+    chmod 600 "${filename}" && mv -fT -- "${filename}" "${SOC_SECRETS_DIR}/${filename##*/}" || return 1
+  done
+
+  state_update "${component}" --slurpfile guest "${stage}/state.json" \
+    --arg ip "${ip}" --arg preset "${preset}" '
+      $guest[0] + {status: "deployed", preset: $preset,
+        lxc: (.lxc + if $ip == "" then {} else {ip: $ip} end)}
+    '
+)
+
+# deploy_one <component> <manifest_json> <index> <template cache variable>
+deploy_one() {
+  local component="$1" manifest="$2" index="$3" template_cache="$4"
+  msg_info "==== ${component} ===="
+
+  if is_completed "${component}" && [[ "${OPT_FORCE}" != "1" ]]; then
+    msg_ok "${component} already deployed (state status=deployed); skipping"
+    return 0
   fi
 
+  local preset vmid owner_tag
+  preset="$(jq -r '.preset' <<< "${manifest}")" || return 1
+  vmid="$(state_get "${component}" lxc.vmid)" || return 1
+  local reuse=0
+  if [[ -n "${vmid}" ]]; then
+    if [[ ! "${vmid}" =~ ^[1-9][0-9]*$ ]]; then
+      msg_error "${component}: invalid recorded LXC ID"
+      return 1
+    fi
+    if lxc_exists "${vmid}"; then
+      owner_tag="$(state_get "${component}" lxc.owner_tag)" || return 1
+      if [[ "${owner_tag}" != soc-stack-* ]] || ! lxc_has_tag "${vmid}" "${owner_tag}"; then
+        msg_error "${component}: cannot verify ownership of recorded LXC ${vmid}"
+        return 1
+      fi
+      if [[ "${OPT_DRY_RUN}" == "1" ]]; then
+        msg_info "[dry-run] would redeploy in LXC ${vmid}"
+        return 0
+      fi
+      reuse=1
+    else
+      # A failed status command does not establish that the guest is gone.
+      local containers
+      if ! containers="$(pct list)" || awk -v vmid="${vmid}" '
+          $1 == vmid { found = 1 }
+          END { exit !found }
+        ' <<< "${containers}"; then
+        msg_error "${component}: cannot confirm recorded LXC ${vmid} is missing"
+        return 1
+      fi
+      msg_warn "${component}: recorded LXC ${vmid} is missing, allocating a new LXC"
+    fi
+  fi
+
+  if (( reuse )); then
+    msg_info "reusing LXC ${vmid} for ${component}"
+    state_set "${component}" status failed || return 1
+  else
+    local vmid_start
+    vmid_start="$(jq -r '.vmid_start // 0' <<< "${manifest}")" || return 1
+    [[ "${vmid_start}" != "0" ]] || vmid_start=200
+    vmid="$(next_vmid "${vmid_start}")" || return 1
+    create_component_lxc "${component}" "${vmid}" "${manifest}" "${index}" "${preset}" "${template_cache}" || return 1
+    [[ "${OPT_DRY_RUN}" != "1" ]] || return 0
+  fi
+
+  deploy_in_guest "${component}" "${vmid}" "${preset}" || return 1
   msg_ok "${component} deployed successfully"
-  return 0
 }
 
 # deploy_exit_status <failures> <successes>
@@ -761,7 +822,7 @@ integrate_all() {
   [[ "${failures}" -eq 0 ]]
 }
 
-main() {
+main() (
   parse_args "$@" || return 2
   [[ "${OPT_EARLY_EXIT}" == "1" ]] && return 0
 
@@ -774,13 +835,32 @@ main() {
   fi
 
   validate_options || return 2
-  maybe_pick_components || return 2
   source_libs
+  check_root || return 1
 
+  # Hold the lock through deployment, integration, and result publication.
+  # The main subshell closes the descriptor on every exit path.
+  local lock_fd lock_status
+  if ! command -v flock >/dev/null ||
+     ! mkdir -p "${SOC_STATE_DIR}" ||
+     ! exec {lock_fd}>>"${SOC_STATE_DIR}/.install.lock"; then
+    msg_error "cannot open installer lock in ${SOC_STATE_DIR}"
+    return 1
+  fi
+  flock -n -E 6 "${lock_fd}" || {
+    lock_status="$?"
+    if [[ "${lock_status}" == 6 ]]; then
+      msg_error "another installer is already running for ${SOC_STATE_DIR}"
+      return 6
+    fi
+    msg_error "cannot acquire installer lock in ${SOC_STATE_DIR}"
+    return 1
+  }
+
+  maybe_pick_components || return 2
   msg_info "soc-stack v${SOC_STACK_VERSION} starting"
 
   # Pre-flight
-  check_root          || return 1
   check_proxmox_version || return 1
   bootstrap_deps      || return 1
   check_deps          || return 1
@@ -808,47 +888,23 @@ main() {
   msg_info "deploy plan: ${components_arr[*]}"
   plan_dependency_warnings "${components_arr[@]}"
 
-  local component
-  local pending_components=()
-  for component in "${components_arr[@]}"; do
-    if ! is_completed "${component}" || [[ "${OPT_FORCE}" == "1" ]]; then
-      pending_components+=("${component}")
-    fi
-  done
-
-  local template="" template_ok=1
-  if (( ${#pending_components[@]} > 0 )); then
-    local storage
-    storage="$(jq -r '.network.storage // "local-lvm"' <<< "${manifest}")"
-    if ! template="$(resolve_template "${storage}")"; then
-      template_ok=0
-    fi
-  fi
-
+  local component template
   local component_index=0
   local deploy_failures=0
   local deploy_successes=0
   for component in "${components_arr[@]}"; do
-    if [[ "${template_ok}" == "0" ]] && selection_has "${component}" "${pending_components[@]}"; then
-      state_set "${component}" status "failed"
-      deploy_failures=$((deploy_failures + 1))
-    elif deploy_one "${component}" "${manifest}" "${component_index}" "${template}"; then
+    if deploy_one "${component}" "${manifest}" "${component_index}" template; then
       deploy_successes=$((deploy_successes + 1))
     else
+      msg_error "${component} deployment failed"
+      state_set "${component}" status failed ||
+        msg_error "${component}: could not record failed state"
       deploy_failures=$((deploy_failures + 1))
     fi
     component_index=$((component_index + 1))
   done
 
   exit_status="$(deploy_exit_status "${deploy_failures}" "${deploy_successes}")"
-
-  # Only mark completed if verify passed (set inside deploy_one upon success
-  # via state file; this confirms via is_completed check)
-  for component in "${components_arr[@]}"; do
-    if [[ "$(state_get "${component}" status)" == "deployed" ]]; then
-      mark_completed "${component}" || true
-    fi
-  done
 
   # Integration phase
   local integrate_ok=1
@@ -871,7 +927,7 @@ main() {
   fi
 
   return "${exit_status}"
-}
+)
 
 # Only run main when executed (not when sourced for tests)
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]] && [[ -z "${SOC_TEST_MODE:-}" ]]; then

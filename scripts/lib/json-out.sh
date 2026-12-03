@@ -29,27 +29,30 @@ state_set() {
   local component="$1"
   local key="$2"
   local value="$3"
-  local f
-  f="$(state_file "${component}")"
-
-  secure_dir "$(dirname "${f}")" || return 1
-  local input="${f}"
-  [[ -f "${f}" ]] || input=/dev/stdin
-
-  # Try to parse value as JSON; if it fails, treat as string
   local jq_value
   if printf '%s' "${value}" | jq -e . >/dev/null 2>&1; then
     jq_value="${value}"
   else
     jq_value="$(printf '%s' "${value}" | jq -R '.')" || return 1
   fi
+  state_update "${component}" --argjson v "${jq_value}" --arg key "${key}" \
+    'setpath($key | split("."); $v)'
+}
 
-  local tmp
-  # Stage the edit beside the destination so the rename stays atomic.
+# state_update <component> <jq arguments...>
+# Stage the edit beside the destination so the rename stays atomic.
+state_update() {
+  local component="$1"
+  shift
+  local f dir input tmp
+  f="$(state_file "${component}")"
+  dir="${f%/*}"
+  (umask 0077; mkdir -p "${dir}") && chmod 700 "${dir}" || return 1
+  input="${f}"
+  [[ -f "${f}" ]] || input=/dev/stdin
   tmp="$(mktemp "${f}.XXXXXX")" || return 1
-  if jq -e --argjson v "${jq_value}" --arg k "${key}" \
-      'setpath($k | split("."); $v)' "${input}" <<< '{}' > "${tmp}" &&
-      mv -fT -- "${tmp}" "${f}"; then
+  if jq -e "$@" "${input}" <<< '{}' > "${tmp}" &&
+     mv -fT -- "${tmp}" "${f}"; then
     return 0
   fi
   rm -f -- "${tmp}"
@@ -141,7 +144,7 @@ emit_final_json() {
       local component_name
       component_name="$(basename "${f}" .json)"
       local obj
-      obj="$(jq --arg name "${component_name}" '{name: $name} + .' "${f}")"
+      obj="$(jq --arg name "${component_name}" '{name: $name} + del(.lxc.owner_tag)' "${f}")"
       if [[ "${include_secrets}" != "1" ]]; then
         local secret_files
         secret_files="$(component_secret_files_json "${component_name}")"
