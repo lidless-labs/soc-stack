@@ -116,7 +116,7 @@ Run the Lidless Labs MCP servers on the machine that runs your MCP client. Confi
 
 Read the generated credentials from the installer's private secrets directory, `/var/lib/soc-stack/secrets/` by default. Wazuh uses the API username `wazuh` and the password in `wazuh-api.txt`. TheHive, Cortex, and MISP use `thehive-apikey.txt`, `cortex-apikey.txt`, and `misp-apikey.txt`, respectively.
 
-For a shared team endpoint, include `mcp` in the component list, for example `--components wazuh,thehive-cortex,misp,mcp`. The MCP LXC binds to loopback by default. Set `--mcp-bind-host` to an address reachable by your team and use the SSE URLs and bearer tokens from `mcp-clients.json` in your clients. The installer pins the hosted server revisions in the [MCP server registry](scripts/components/mcp/servers.lib.sh).
+For a shared team endpoint, include `mcp` in the component list, for example `--components wazuh,thehive-cortex,misp,mcp`. The MCP LXC binds to loopback by default, and its SSE endpoints use plain HTTP. The bearer tokens in `mcp-clients.json` travel in clear text, so keep the default bind and reach the endpoints through an SSH tunnel or a reverse proxy that terminates TLS. Use `--mcp-bind-host` with a non-loopback address only on a network segment you trust, and import the SSE URLs and bearer tokens from `mcp-clients.json` into your clients. The installer pins the hosted server revisions in the [MCP server registry](scripts/components/mcp/servers.lib.sh).
 
 Zeek and Suricata MCP servers need filesystem access to the logs. Run them in the `zeek-suricata` container or on a host with those log paths available. The shared MCP LXC reports those integrations as `skipped` when it cannot read the logs.
 

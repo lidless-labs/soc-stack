@@ -7,7 +7,7 @@ Seven Model Context Protocol servers and two archived opt-in integrations for AI
 
 Run the standalone servers on the machine running your MCP client. Use the repositories and environment variables below to connect to deployed SOC Stack services or an existing instance of the same tool. Zeek and Suricata need access to their log files, so run those servers in the `zeek-suricata` container or on a host with the logs available. The shared MCP LXC reports these integrations as `skipped` when it cannot read the logs. See the installer guide for the generated credential files. [Using the MCP servers](../README.md#using-the-mcp-servers)
 
-For a shared SSE endpoint, explicitly select the `mcp` component. The installer builds the servers at pinned commits inside one LXC, exposes them through `mcp-proxy`, and configures credentials from deployed peer state. Import the URLs and bearer tokens from the generated `mcp-clients.json` into your client.
+For a shared SSE endpoint, explicitly select the `mcp` component. The installer builds the servers at pinned commits inside one LXC, exposes them through `mcp-proxy`, and configures credentials from deployed peer state. Import the URLs and bearer tokens from the generated `mcp-clients.json` into your client. The endpoints use plain HTTP, so reach them through an SSH tunnel or a TLS reverse proxy. [Using the MCP servers](../README.md#using-the-mcp-servers)
 
 ## Archived integrations are opt-in
 

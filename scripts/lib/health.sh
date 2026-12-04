@@ -449,6 +449,13 @@ emit_health_report() {
 # run_health_report - orchestrator entry; uses OPT_* when set
 run_health_report() {
   local components_csv="${OPT_COMPONENTS:-all}"
+  # An explicit --components wins; otherwise a manifest's component list applies.
+  if [[ "${OPT_COMPONENTS_SET:-0}" != "1" && -n "${OPT_MANIFEST:-}" ]]; then
+    if ! components_csv="$(jq -er '.components // ["all"] | join(",")' "${OPT_MANIFEST}" 2>/dev/null)"; then
+      msg_error "cannot read components from manifest: ${OPT_MANIFEST}"
+      return 2
+    fi
+  fi
   local out="${HEALTH_REPORT_OUT:-${SOC_STATE_DIR}/health-report.json}"
   if [[ -n "${OPT_HEALTH_REPORT_OUT:-}" ]]; then
     out="${OPT_HEALTH_REPORT_OUT}"

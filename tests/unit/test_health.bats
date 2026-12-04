@@ -191,6 +191,31 @@ setup() {
   ' "${out}"
 }
 
+@test "installer health report follows a manifest component selection" {
+  export SOC_TEST_MODE=1
+  source "${REPO_ROOT}/scripts/install.sh"
+  source_libs() { :; }
+  check_root() { :; }
+
+  state_set wazuh status deployed
+  state_set wazuh lxc.vmid 201
+  state_set mcp status failed
+  export MOCK_PCT_STATUS=running
+  export MOCK_PCT_VERIFY_EXIT=0
+
+  local out="${BATS_TEST_TMPDIR}/health.json"
+  local result="${BATS_TEST_TMPDIR}/result.json"
+  local manifest="${BATS_TEST_TMPDIR}/stack.json"
+  printf '{}\n' > "${result}"
+  printf '%s\n' '{"components":["wazuh","mcp"]}' > "${manifest}"
+
+  run main --health-report --manifest "${manifest}" --state-dir "${SOC_STATE_DIR}" \
+    --log-file "${SOC_LOG_FILE}" --json-out "${result}" --health-report-out "${out}" \
+    --mcp-config-out "${BATS_TEST_TMPDIR}/mcp-clients.json"
+  assert_failure 1
+  jq -e '(.components | map(.name)) == ["wazuh","mcp"] and .overall_status != "healthy"' "${out}"
+}
+
 @test "health_overall_status: running verify-fail component is unhealthy" {
   local comps arts
   comps='[{"observed_status":"unhealthy"}]'
