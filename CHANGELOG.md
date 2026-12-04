@@ -35,6 +35,7 @@ All notable changes to soc-stack are documented in this file. Format follows [Ke
 - README operations example used an unsupported `--no-integrate=false` flag form
 
 ### Changed
+- `--components all` and the interactive defaults select the five core components. Select `mcp` explicitly to deploy the shared MCP container and generate its client configuration.
 - MCP server repos are cloned at pinned commit SHAs instead of tracking `origin/HEAD`
 - MISP database passwords are generated per install (were hardcoded compose values)
 - systemd units for MCP servers and dashboards run with hardening directives

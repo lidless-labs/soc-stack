@@ -3,7 +3,7 @@
 
 ## What it does
 
-SOC Stack installs a security operations center (SOC) lab on a Proxmox VE host. It runs Wazuh, TheHive and Cortex, MISP, Zeek and Suricata, dashboards, and Model Context Protocol (MCP) servers in separate component containers. You can install the full lab or select individual components.
+SOC Stack installs a security operations center (SOC) lab on a Proxmox VE host. It runs Wazuh, TheHive and Cortex, MISP, Zeek and Suricata, and dashboards in separate component containers. A single optional container hosts Model Context Protocol (MCP) servers.
 
 This guide covers the current source on `main`. The latest tagged release is [v1.0.0](https://github.com/lidless-labs/soc-stack/releases/tag/v1.0.0).
 
@@ -36,13 +36,13 @@ The preview can prepare host dependencies and the template and write output file
 sudo bash install.sh --components all --preset minimal
 ```
 
-In a local terminal, omitting both `--components` and `--manifest` opens the component picker. With piped input or `--non-interactive`, the installer skips the picker and defaults to all components when you supply no selection.
+In a local terminal, omitting both `--components` and `--manifest` opens the component picker with the five default components selected. Toggle `mcp` to include it. With piped input or `--non-interactive`, the installer skips the picker and uses the same default selection.
 
 ## Configure
 
 | Option | Behavior |
 | --- | --- |
-| `--components LIST` | Select `all` or a comma-separated list of component IDs. |
+| `--components LIST` | Select the five default components with `all` or provide a comma-separated list of component IDs. Include `mcp` explicitly to deploy it. |
 | `--preset NAME` | Select `minimal`, `standard` (default), or `production` resource allocations. |
 | `--bridge NAME`, `--storage NAME` | Select the bridge and container storage. The bridge defaults to `vmbr0`. When no storage is specified, the installer selects the first active pool that supports `rootdir`. |
 | `--ip-mode MODE` | Use `dhcp` (default) or `static`. |
@@ -60,7 +60,7 @@ sudo bash install.sh --dry-run --components=misp --ip-mode=static \
   --ip-range=192.0.2.10/24 --gateway=192.0.2.1 --vlan=120
 ```
 
-For a JSON manifest, set the same options with `network.ip_mode`, `network.ip_range`, `network.gateway`, and `network.vlan`. The first address in the range goes to Wazuh, followed by TheHive+Cortex, MISP, Zeek+Suricata, dashboards, and MCP. MISP gets `192.0.2.12/24` in the example above, even when it is the only selected component. Reserve six consecutive usable addresses in the subnet and choose a usable gateway in the same subnet outside that block. The installer applies these network settings when it creates containers. Existing containers keep their addresses. If a new address overlaps one held by another stack component on the same bridge and VLAN, the installer stops before creating any containers and names both components.
+For a JSON manifest, set the same options with `network.ip_mode`, `network.ip_range`, `network.gateway`, and `network.vlan`. The first address in the range goes to Wazuh, followed by TheHive+Cortex, MISP, Zeek+Suricata, and dashboards. MCP gets the sixth address when selected. MISP gets `192.0.2.12/24` in the example above, even when it is the only selected component. Reserve six consecutive usable addresses in the subnet and choose a usable gateway in the same subnet outside that block. The installer applies these network settings when it creates containers. Existing containers keep their addresses. If a new address overlaps one held by another stack component on the same bridge and VLAN, the installer stops before creating any containers and names both components.
 
 The installer skips components whose state already says `deployed` unless you pass `--force`. It stores per-component state under `/var/lib/soc-stack/state/` by default. See the [installer source](scripts/install.sh) for flag handling and exit codes.
 
@@ -69,7 +69,7 @@ By default, the installer writes these files in root's home directory:
 | File | Contents |
 | --- | --- |
 | `soc-stack.json` | Deployment results, endpoints, integrations, warnings, and errors. The result redacts credentials by default. |
-| `mcp-clients.json` | SSE client configuration with bearer tokens for the MCP endpoints. |
+| `mcp-clients.json` | SSE client configuration with bearer tokens, written only when `mcp` is selected. |
 | `soc-stack-navigator.json` | An ATT&CK Navigator layer generated from deployment state and declared coverage. |
 
 Use `--json-out`, `--mcp-config-out`, and `--navigator-out` to choose output paths. Generated secret files go under `/var/lib/soc-stack/secrets/` by default. Treat those files, component state, and the MCP client configuration as private.
@@ -106,11 +106,21 @@ degraded or failed. A mix of successful and failed deployments still exits 5.
 | `misp` | MISP for threat intelligence, with MariaDB, Redis, and MISP modules. |
 | `zeek-suricata` | Zeek network telemetry and Suricata intrusion detection. |
 | `dashboards` | Vervet and Hotwash behind Nginx. |
-| `mcp` | MCP servers exposed as Server-Sent Events (SSE) through `mcp-proxy`. |
+| `mcp` (opt-in) | MCP servers exposed as Server-Sent Events (SSE) through `mcp-proxy`. |
 
-The integration phase configures available peers after deployment. Wazuh forwards alerts to TheHive, TheHive connects to Cortex, MISP supplies rules to Suricata, and a Wazuh agent forwards Zeek logs. MCP integration configures connections to the deployed services.
+The integration phase configures available peers after deployment. Wazuh forwards alerts to TheHive, TheHive connects to Cortex, MISP supplies rules to Suricata, and a Wazuh agent forwards Zeek logs. If selected, MCP configures connections to the deployed services.
 
-The [MCP server guide](mcp-servers/README.md) catalogs the servers. The installer clones the repositories at the revisions recorded in the [MCP server registry](scripts/components/mcp/servers.lib.sh). The default set maps to seven Lidless Labs repositories:
+## Using the MCP servers
+
+Run the Lidless Labs MCP servers on the machine that runs your MCP client. Configure the client to launch each server over stdio and use the deployed service addresses from `soc-stack.json`. The server guide lists the repositories and environment variables. [MCP server guide](mcp-servers/README.md)
+
+Read the generated credentials from the installer's private secrets directory, `/var/lib/soc-stack/secrets/` by default. Wazuh uses the API username `wazuh` and the password in `wazuh-api.txt`. TheHive, Cortex, and MISP use `thehive-apikey.txt`, `cortex-apikey.txt`, and `misp-apikey.txt`, respectively.
+
+For a shared team endpoint, include `mcp` in the component list, for example `--components wazuh,thehive-cortex,misp,mcp`. The MCP LXC binds to loopback by default. Set `--mcp-bind-host` to an address reachable by your team and use the SSE URLs and bearer tokens from `mcp-clients.json` in your clients. The installer pins the hosted server revisions in the [MCP server registry](scripts/components/mcp/servers.lib.sh).
+
+Zeek and Suricata MCP servers need filesystem access to the logs. Run them in the `zeek-suricata` container or on a host with those log paths available. The shared MCP LXC reports those integrations as `degraded` when it cannot read the logs.
+
+The optional MCP LXC serves these seven repositories by default.
 
 | Server | Repository | SSE port |
 | --- | --- | --- |

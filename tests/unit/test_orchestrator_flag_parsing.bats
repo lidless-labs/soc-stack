@@ -121,13 +121,30 @@ setup() {
   [[ "${output}${stderr:-}" == *"missing value"* ]]
 }
 
+@test "interactive picker defaults to the five core components" {
+  export SOC_TEST_FORCE_TTY=1
+
+  maybe_pick_components <<< ""
+
+  [[ "${OPT_COMPONENTS}" == "wazuh,thehive-cortex,misp,zeek-suricata,dashboards" ]]
+  [[ "${OPT_COMPONENTS_SET}" == "1" ]]
+}
+
+@test "interactive picker select-all restores the five core components" {
+  export SOC_TEST_FORCE_TTY=1
+
+  maybe_pick_components <<< $'n\na\n\n'
+
+  [[ "${OPT_COMPONENTS}" == "wazuh,thehive-cortex,misp,zeek-suricata,dashboards" ]]
+}
+
 @test "interactive picker toggles selected components when tty is forced" {
   export SOC_TEST_FORCE_TTY=1
   OPT_NON_INTERACTIVE="0"
   OPT_COMPONENTS_SET="0"
   OPT_MANIFEST=""
 
-  maybe_pick_components <<< $'2\n\n'
+  maybe_pick_components <<< $'2\n6\n\n'
 
   [[ "${OPT_COMPONENTS}" == "wazuh,misp,zeek-suricata,dashboards,mcp" ]]
   [[ "${OPT_COMPONENTS_SET}" == "1" ]]

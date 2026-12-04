@@ -120,6 +120,23 @@ run_install() {
     --navigator-out "${BATS_TEST_TMPDIR}/navigator.json" "${@:2}"
 }
 
+@test "installer writes MCP client configuration only for an explicit selection" {
+  make_component mcp 0
+  state_update mcp '.mcp_endpoints = [{name:"mitre",url:"http://192.0.2.1:3007/sse",token:"fixture"}]'
+  local config="${BATS_TEST_TMPDIR}/mcp.json"
+
+  run_install wazuh
+  assert_success
+  if [[ -e "${config}" ]]; then
+    return 1
+  fi
+
+  run_install mcp
+  assert_success
+  jq -e '.mcpServers.mitre | .type == "sse" and
+    .url == "http://192.0.2.1:3007/sse" and .headers.Authorization == "Bearer fixture"' "${config}"
+}
+
 use_real_integration() {
   local component="$1"
   make_component "${component}" 0
