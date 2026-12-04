@@ -70,7 +70,7 @@ Usage:
   sudo bash install.sh [flags]
 
 Flags:
-  --components LIST     CSV of components or "all" (default: all)
+  --components LIST     CSV of components or "all" (default: all, excludes mcp)
   --preset NAME         minimal|standard|production (default: standard)
   --bridge NAME         Proxmox bridge (default: vmbr0)
   --storage NAME        Storage pool (default: first active pool supporting rootdir)
@@ -82,7 +82,7 @@ Flags:
   --manifest PATH       JSON manifest; explicit flags override its fields
   --state-dir PATH      State directory (default: /var/lib/soc-stack)
   --json-out PATH       Result JSON (default: /root/soc-stack.json)
-  --mcp-config-out PATH MCP client config (default: /root/mcp-clients.json)
+  --mcp-config-out PATH Client config when mcp is selected (default: /root/mcp-clients.json)
   --navigator-out PATH  ATT&CK Navigator coverage layer (default: /root/soc-stack-navigator.json)
   --log-file PATH       Log file (default: /var/log/soc-stack-install.log)
   --dry-run             Validate and print the plan without writing installer state
@@ -237,11 +237,15 @@ maybe_pick_components() {
   fi
   is_interactive_stdin || return 0
 
-  local selected=()
+  local defaults=() selected=()
   local i
   for i in "${!COMPONENTS_KNOWN[@]}"; do
-    selected[i]=1
+    defaults[i]=0
+    if selection_has "${COMPONENTS_KNOWN[i]}" "${COMPONENTS_DEFAULT[@]}"; then
+      defaults[i]=1
+    fi
   done
+  selected=("${defaults[@]}")
 
   while true; do
     printf '\nSelect SOC Stack components. Press Enter to continue.\n' >&2
@@ -250,7 +254,7 @@ maybe_pick_components() {
       [[ "${selected[i]}" == "1" ]] && mark="x"
       printf '  %d) [%s] %s\n' "$((i + 1))" "${mark}" "${COMPONENTS_KNOWN[i]}" >&2
     done
-    printf 'Toggle number, a=all, n=none, Enter=continue: ' >&2
+    printf 'Toggle number, a=defaults, n=none, Enter=continue: ' >&2
 
     local choice
     IFS= read -r choice || return 0
@@ -271,7 +275,7 @@ maybe_pick_components() {
         return 0
         ;;
       a|A)
-        for i in "${!COMPONENTS_KNOWN[@]}"; do selected[i]=1; done
+        selected=("${defaults[@]}")
         ;;
       n|N)
         for i in "${!COMPONENTS_KNOWN[@]}"; do selected[i]=0; done
@@ -309,15 +313,16 @@ source_libs() {
   source "${LIB_DIR}/health.sh"
 }
 
-# Known components in static IP offset order. Append new entries to preserve offsets.
-COMPONENTS_KNOWN=("wazuh" "thehive-cortex" "misp" "zeek-suricata" "dashboards" "mcp")
+COMPONENTS_DEFAULT=("wazuh" "thehive-cortex" "misp" "zeek-suricata" "dashboards")
+# Known components in static IP offset order. Preserve these offsets when changing defaults.
+COMPONENTS_KNOWN=("${COMPONENTS_DEFAULT[@]}" "mcp")
 
 # expand_components <csv-or-all>
 # Echoes space-separated component names in canonical order.
 expand_components() {
   local input="$1"
   if [[ "${input}" == "all" ]]; then
-    printf '%s' "${COMPONENTS_KNOWN[*]}"
+    printf '%s' "${COMPONENTS_DEFAULT[*]}"
     return 0
   fi
   input="$(tr -d '[:space:]' <<< "${input}")"
@@ -417,7 +422,7 @@ build_manifest() {
 
     if [[ "${CLI_VALUE_FLAGS[--components]:-0}" == "1" ]]; then
       if [[ "${OPT_COMPONENTS}" == "all" ]]; then
-        manifest="$(jq '.components = $ARGS.positional' --args "${COMPONENTS_KNOWN[@]}" <<< "${manifest}")"
+        manifest="$(jq '.components = $ARGS.positional' --args "${COMPONENTS_DEFAULT[@]}" <<< "${manifest}")"
       else
         manifest="$(jq --arg v "${OPT_COMPONENTS}" '.components = ($v | split(","))' <<< "${manifest}")"
       fi
@@ -1233,11 +1238,14 @@ main() (
   # Emit results
   SOC_WARNINGS_JSON="$(warnings_json)" \
     emit_final_json "${OPT_JSON_OUT}" "${OPT_INCLUDE_SECRETS_JSON}" \
-      "$(jq -nc '$ARGS.positional' --args "${SOC_RUN_INTEGRATIONS[@]}")"
+      "$(jq -nc '$ARGS.positional' --args "${SOC_RUN_INTEGRATIONS[@]}")" \
+      "$(jq -c '.components' <<< "${manifest}")"
   msg_ok "result JSON written to ${OPT_JSON_OUT}"
 
-  emit_mcp_config "${OPT_MCP_CONFIG_OUT}"
-  msg_ok "MCP client config written to ${OPT_MCP_CONFIG_OUT}"
+  if selection_has mcp "${components_arr[@]}"; then
+    emit_mcp_config "${OPT_MCP_CONFIG_OUT}"
+    msg_ok "MCP client config written to ${OPT_MCP_CONFIG_OUT}"
+  fi
 
   if [[ -n "${OPT_NAVIGATOR_OUT}" ]]; then
     emit_navigator_layer "${OPT_NAVIGATOR_OUT}"

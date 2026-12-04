@@ -11,15 +11,22 @@ setup() {
   source "${REPO_ROOT}/scripts/install.sh"
 }
 
-@test "expand_components 'all' returns the canonical 6" {
-  run expand_components "all"
-  assert_success
-  [[ "${output}" == *"wazuh"* ]]
-  [[ "${output}" == *"thehive-cortex"* ]]
-  [[ "${output}" == *"misp"* ]]
-  [[ "${output}" == *"zeek-suricata"* ]]
-  [[ "${output}" == *"dashboards"* ]]
-  [[ "${output}" == *"mcp"* ]]
+@test "build_manifest with --components all selects the five default components" {
+  parse_args --components all
+  local manifest
+  manifest="$(build_manifest)"
+  jq -e '.components == ["wazuh","thehive-cortex","misp","zeek-suricata","dashboards"]' <<< "${manifest}"
+}
+
+@test "build_manifest accepts explicit MCP in --components" {
+  parse_args --components mcp
+  local manifest
+  manifest="$(build_manifest)"
+  jq -e '.components == ["mcp"]' <<< "${manifest}"
+
+  parse_args --components wazuh,mcp
+  manifest="$(build_manifest)"
+  jq -e '.components == ["wazuh","mcp"]' <<< "${manifest}"
 }
 
 @test "expand_components CSV preserves order" {

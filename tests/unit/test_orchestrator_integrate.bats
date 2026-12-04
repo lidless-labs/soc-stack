@@ -120,6 +120,33 @@ run_install() {
     --navigator-out "${BATS_TEST_TMPDIR}/navigator.json" "${@:2}"
 }
 
+@test "installer writes MCP client configuration only for an explicit selection" {
+  make_component mcp 0
+  state_update mcp '.mcp_endpoints = [{name:"mitre",url:"http://192.0.2.1:3007/sse",token:"fixture"}]'
+  local config="${BATS_TEST_TMPDIR}/mcp.json"
+
+  run_install wazuh
+  assert_success
+  if [[ -e "${config}" ]]; then
+    return 1
+  fi
+
+  run_install mcp
+  assert_success
+  jq -e '.mcpServers.mitre | .type == "sse" and
+    .url == "http://192.0.2.1:3007/sse" and .headers.Authorization == "Bearer fixture"' "${config}"
+}
+
+@test "default install omits stale MCP deployment errors" {
+  state_set mcp status failed
+  state_set mcp error "previous deployment failed"
+
+  run_install all --no-integrate
+  assert_success
+  jq -e '.errors == [] and any(.components[]; .name == "mcp" and .status == "failed")' \
+    "${BATS_TEST_TMPDIR}/result.json"
+}
+
 use_real_integration() {
   local component="$1"
   make_component "${component}" 0
@@ -384,25 +411,41 @@ mock_thehive() {
     contains("TheHive <-> Cortex API")' "${BATS_TEST_TMPDIR}/navigator.json"
 }
 
-@test "MCP reports missing log transport and still configures independent servers" {
+@test "six-component install skips unreadable MCP logs and wires readable mounts" {
+  local component
+  for component in "${COMPONENTS_DEFAULT[@]}"; do
+    make_component "${component}" 0
+  done
   use_real_integration mcp
-  state_set mcp mcp_endpoints '[{"name":"zeek","url":"https://192.0.2.1","token":"fixture"},{"name":"mitre","url":"https://192.0.2.2","token":"fixture"}]'
-  state_set zeek-suricata status deployed
+  state_set mcp mcp_endpoints '[{"name":"zeek"},{"name":"suricata"},{"name":"mitre"}]'
   state_set zeek-suricata zeek.log_dir /opt/zeek/logs
+  state_set zeek-suricata suricata.eve_path /var/log/suricata/eve.json
   pct() {
     case "$1 $3 $4" in
-      'exec -- test') return 1 ;;
-      'exec -- cat') return 0 ;;
-      'exec -- systemctl') [[ "$6" == soc-mcp-mitre.service ]] ;;
-      'push '*) [[ "$4" == /etc/soc-mcp/mitre.env ]] ;;
+      'exec -- test')
+        case "$5" in
+          -d) return 0 ;;
+          -f|-r) [[ "${LOGS_MOUNTED:-0}" == 1 ]] ;;
+        esac
+        ;;
+      'exec -- cat'|'exec -- systemctl'|'push '*) return 0 ;;
       *) return 1 ;;
     esac
   }
   export -f pct
 
-  run_install mcp
-  assert_failure 4
-  jq -e '(.integrations | map([.name,.status]) | sort) ==
-    [["mitre-mcp","integrated"],["zeek-mcp","degraded"]] and
-    (.errors | map(.reason)) == ["Log source is unavailable in the MCP container"]' "${BATS_TEST_TMPDIR}/result.json"
+  local components="wazuh,thehive-cortex,misp,zeek-suricata,dashboards,mcp"
+  local result="${BATS_TEST_TMPDIR}/result.json"
+
+  run_install "${components}"
+  assert_success
+  jq -e '[.integrations[] | select(.component == "mcp")] | sort_by(.name) |
+    map([.name,.status]) == [["mitre-mcp","integrated"],["suricata-mcp","skipped"],["zeek-mcp","skipped"]]' "${result}"
+  jq -e '.errors == [] and
+    all(.integrations[] | select(.name == "zeek-mcp" or .name == "suricata-mcp");
+        .reason == "Run the Zeek and Suricata MCP servers beside their logs; see README")' "${result}"
+
+  LOGS_MOUNTED=1 run_install "${components}"
+  assert_success
+  jq -e '([.integrations[] | select(.component == "mcp" and .status == "integrated")] | length) == 3' "${result}"
 }

@@ -25,28 +25,29 @@ health_components_dir() {
 }
 
 # health_list_components [csv-or-all]
-# Prints component names (one per line) that have state files, in canonical order
-# when possible. If csv is set and not "all", restricts to that list (state optional).
+# Lists saved default components and unexpected state files for "all".
+# An explicit CSV lists only its selected components, whether or not they have state.
 health_list_components() {
   local input="${1:-all}"
-  local known=("wazuh" "thehive-cortex" "misp" "zeek-suricata" "dashboards" "mcp")
+  local defaults=("${COMPONENTS_DEFAULT[@]}")
+  if (( ${#defaults[@]} == 0 )); then
+    # When sourced on its own, use the same defaults as scripts/install.sh.
+    defaults=(wazuh thehive-cortex misp zeek-suricata dashboards)
+  fi
   local selected=()
 
   if [[ "${input}" == "all" || -z "${input}" ]]; then
     local name
-    for name in "${known[@]}"; do
+    for name in "${defaults[@]}"; do
       [[ -f "$(state_file "${name}")" ]] && selected+=("${name}")
     done
-    # Include any unexpected state files not in known list
+    # Include unexpected state files without adding the opt-in MCP component.
     local f base
     if compgen -G "${SOC_STATE_DIR}/state/*.json" >/dev/null; then
       for f in "${SOC_STATE_DIR}"/state/*.json; do
         base="$(basename "${f}" .json)"
         local found=0 k
-        for k in "${selected[@]+"${selected[@]}"}"; do
-          [[ "${k}" == "${base}" ]] && { found=1; break; }
-        done
-        for k in "${known[@]}"; do
+        for k in "${defaults[@]}" mcp; do
           [[ "${k}" == "${base}" ]] && { found=1; break; }
         done
         [[ "${found}" -eq 0 ]] && selected+=("${base}")
@@ -448,6 +449,13 @@ emit_health_report() {
 # run_health_report - orchestrator entry; uses OPT_* when set
 run_health_report() {
   local components_csv="${OPT_COMPONENTS:-all}"
+  # An explicit --components wins; otherwise a manifest's component list applies.
+  if [[ "${OPT_COMPONENTS_SET:-0}" != "1" && -n "${OPT_MANIFEST:-}" ]]; then
+    if ! components_csv="$(jq -er '.components // ["all"] | join(",")' "${OPT_MANIFEST}" 2>/dev/null)"; then
+      msg_error "cannot read components from manifest: ${OPT_MANIFEST}"
+      return 2
+    fi
+  fi
   local out="${HEALTH_REPORT_OUT:-${SOC_STATE_DIR}/health-report.json}"
   if [[ -n "${OPT_HEALTH_REPORT_OUT:-}" ]]; then
     out="${OPT_HEALTH_REPORT_OUT}"

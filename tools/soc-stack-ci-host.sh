@@ -122,7 +122,12 @@ cd "${work_dir}/checkout"
 # The run directory is private. Keep the installer's usual file creation modes.
 umask 0022
 result="${work_dir}/result.json"
-bash scripts/install.sh --components "${target}" --preset minimal \
+components="${target}"
+# Full-stack assertions cover the optional MCP component as well.
+if [[ "${target}" == all ]]; then
+  components=wazuh,thehive-cortex,misp,zeek-suricata,dashboards,mcp
+fi
+bash scripts/install.sh --components "${components}" --preset minimal \
   --bridge vmbr0 --storage local-lvm --ip-mode dhcp --non-interactive \
   --vmid-start 9000 --ci-run-tag "${marker}" --state-dir "${work_dir}" \
   --json-out "${result}" --mcp-config-out "${work_dir}/mcp-clients.json" \

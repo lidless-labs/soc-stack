@@ -82,10 +82,19 @@ assert_default_override() {
   jq -e "${override_check}" <<< "${output}"
 }
 
+@test "manifest preserves explicit MCP in its component list" {
+  local mfile="${BATS_TEST_TMPDIR}/mcp.json"
+  printf '%s\n' '{"components":["wazuh","mcp"],"preset":"standard"}' > "${mfile}"
+
+  run build_with_flags
+  assert_success
+  jq -e '.components == ["wazuh","mcp"]' <<< "${output}"
+}
+
 @test "manifest override honors explicit --components all" {
   write_override_manifest
   assert_default_override --components all '.components == ["wazuh"]' \
-    '.components == ["wazuh","thehive-cortex","misp","zeek-suricata","dashboards","mcp"]'
+    '.components == ["wazuh","thehive-cortex","misp","zeek-suricata","dashboards"]'
 }
 
 @test "manifest override honors explicit --preset standard" {
