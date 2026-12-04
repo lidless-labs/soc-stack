@@ -5,7 +5,7 @@ Seven Model Context Protocol servers and two archived opt-in integrations for AI
 
 ## Bundled vs standalone
 
-Run the standalone servers on the machine running your MCP client. Use the repositories and environment variables below to connect to deployed SOC Stack services or an existing instance of the same tool. Zeek and Suricata need access to their log files, so run those servers in the `zeek-suricata` container or on a host with the logs available. See the installer guide for the generated credential files. [Using the MCP servers](../README.md#using-the-mcp-servers)
+Run the standalone servers on the machine running your MCP client. Use the repositories and environment variables below to connect to deployed SOC Stack services or an existing instance of the same tool. Zeek and Suricata need access to their log files, so run those servers in the `zeek-suricata` container or on a host with the logs available. The shared MCP LXC reports these integrations as `skipped` when it cannot read the logs. See the installer guide for the generated credential files. [Using the MCP servers](../README.md#using-the-mcp-servers)
 
 For a shared SSE endpoint, explicitly select the `mcp` component. The installer builds the servers at pinned commits inside one LXC, exposes them through `mcp-proxy`, and configures credentials from deployed peer state. Import the URLs and bearer tokens from the generated `mcp-clients.json` into your client.
 
@@ -79,9 +79,8 @@ The ports in the REST client table below are upstream API ports, not the MCP SSE
 **Environment Variables:**
 ```bash
 WAZUH_URL=https://wazuh-manager:55000
-WAZUH_USER=wazuh-wui
+WAZUH_USER=wazuh
 WAZUH_PASSWORD=your-password
-WAZUH_VERIFY_SSL=false  # Optional, for self-signed certs
 ```
 
 ---
@@ -207,7 +206,6 @@ CORTEX_API_KEY=your-api-key
 ```bash
 MISP_URL=https://misp.local
 MISP_API_KEY=your-api-key
-MISP_VERIFY_SSL=false  # Optional
 ```
 
 ---
@@ -285,7 +283,6 @@ ZEEK_LOG_FORMAT=json  # or tsv
 **Environment Variables:**
 ```bash
 SURICATA_EVE_PATH=/var/log/suricata/eve.json
-SURICATA_MAX_LINES=100000  # Optional, default 50000
 ```
 
 ---
@@ -324,7 +321,6 @@ SURICATA_MAX_LINES=100000  # Optional, default 50000
 **Environment Variables:**
 ```bash
 MITRE_DATA_DIR=./data  # Optional, defaults to ./data
-MITRE_AUTO_UPDATE=true  # Optional, auto-download latest STIX bundles
 ```
 
 ---
@@ -364,7 +360,6 @@ MITRE_AUTO_UPDATE=true  # Optional, auto-download latest STIX bundles
 ```bash
 RAPID7_URL=https://insightvm.local:3780
 RAPID7_API_KEY=your-api-key
-RAPID7_VERIFY_SSL=false  # Optional
 ```
 
 ---
@@ -404,7 +399,6 @@ RAPID7_VERIFY_SSL=false  # Optional
 ```bash
 SOPHOS_CLIENT_ID=your-client-id
 SOPHOS_CLIENT_SECRET=your-client-secret
-SOPHOS_TENANT_ID=your-tenant-id  # Optional, for partner/MSP accounts
 ```
 
 ---
@@ -448,10 +442,10 @@ npm run lint    # ESLint checks
   "mcpServers": {
     "wazuh": {
       "command": "node",
-      "args": ["/path/to/wazuh-mcp/dist/index.js"],
+      "args": ["/path/to/wazuh-mcp/dist/mcp-bin.js"],
       "env": {
         "WAZUH_URL": "https://wazuh:55000",
-        "WAZUH_USER": "wazuh-wui",
+        "WAZUH_USER": "wazuh",
         "WAZUH_PASSWORD": "your-password"
       }
     },
@@ -469,4 +463,10 @@ npm run lint    # ESLint checks
 
 ### OpenClaw / Any MCP Client
 
-All servers use stdio transport. Point your MCP client to the built `dist/index.js` and provide the required environment variables.
+All servers support stdio. Set your MCP client's command to `node`, pass the built entry point as an argument, and provide the environment variables from the corresponding server section above. For Wazuh, use the `wazuh` account and the password from the installer's `wazuh-api.txt`.
+
+| Servers | Arguments to `node` |
+|---------|---------------------|
+| Wazuh, MISP | `dist/mcp-bin.js` |
+| TheHive, Cortex, Zeek, Suricata, Rapid7, Sophos | `dist/index.js` |
+| MITRE ATT&CK | `dist/cli.js` followed by `mcp` |

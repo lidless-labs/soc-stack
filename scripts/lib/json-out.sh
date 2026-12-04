@@ -145,12 +145,13 @@ redact_json() {
   '
 }
 
-# emit_final_json <output_path> [include_secrets] [attempted_integrations_json]
+# emit_final_json <output_path> [include_secrets] [attempted_integrations_json] [selected_components_json]
 # Reads all components' state files and writes a unified result JSON.
 emit_final_json() {
   local out="$1"
   local include_secrets="${2:-0}"
   local attempted_integrations="${3:-null}"
+  local selected_components="${4:-null}"
   local installed_at
   installed_at="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
 
@@ -182,6 +183,7 @@ emit_final_json() {
     --arg installed_at "${installed_at}" \
     --arg soc_stack_version "${SOC_STACK_VERSION:-1.0.0}" \
     --argjson attempted "${attempted_integrations}" \
+    --argjson selected "${selected_components}" \
     --argjson warnings "${warnings_json}" \
     '
     def reason($fallback):
@@ -217,6 +219,8 @@ emit_final_json() {
       warnings: $warnings,
       errors: (
         [$components[] | select(.status == "failed") |
+          .name as $component |
+          select($selected == null or ($selected | index($component)) != null) |
           {component: .name, phase: "deployment", status,
            reason: (.error | reason("Component deployment failed"))}]
         + [$integrations[] | select(.status == "degraded" or .status == "failed") |

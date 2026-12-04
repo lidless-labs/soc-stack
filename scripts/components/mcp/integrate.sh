@@ -142,8 +142,10 @@ wire_log_peer() {
     return
   fi
   path="$(state_get zeek-suricata "${path_key}")"
-  if [[ -z "${path}" ]] || ! pct exec "${mcp_vmid}" -- test "${flag}" "${path}"; then
-    record_mcp "${server}" degraded "Log source is unavailable in the MCP container"
+  if [[ -z "${path}" ]] ||
+     ! pct exec "${mcp_vmid}" -- test "${flag}" "${path}" ||
+     ! pct exec "${mcp_vmid}" -- test -r "${path}"; then
+    record_mcp "${server}" skipped "Run the Zeek and Suricata MCP servers beside their logs; see README"
     return
   fi
   wire_env "${server}" "${var}=${path}" "$@"

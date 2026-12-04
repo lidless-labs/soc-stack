@@ -154,6 +154,43 @@ setup() {
   ' "${out}"
 }
 
+@test "installer health report probes MCP only when explicitly selected" {
+  export SOC_TEST_MODE=1
+  source "${REPO_ROOT}/scripts/install.sh"
+  source_libs() { :; }
+  check_root() { :; }
+
+  local component
+  for component in "${COMPONENTS_KNOWN[@]}"; do
+    state_set "${component}" status deployed
+    state_set "${component}" lxc.vmid 201
+  done
+  export MOCK_PCT_STATUS=running
+  export MOCK_PCT_VERIFY_EXIT=0
+
+  local out="${BATS_TEST_TMPDIR}/health.json"
+  local result="${BATS_TEST_TMPDIR}/result.json"
+  printf '{}\n' > "${result}"
+  local args=(--health-report --state-dir "${SOC_STATE_DIR}" --log-file "${SOC_LOG_FILE}"
+    --json-out "${result}" --health-report-out "${out}"
+    --mcp-config-out "${BATS_TEST_TMPDIR}/mcp-clients.json")
+
+  run main "${args[@]}" --components all
+  assert_success
+  jq -e '
+    .overall_status == "healthy"
+    and (.components | map(.name)) == ["wazuh","thehive-cortex","misp","zeek-suricata","dashboards"]
+    and (.artifacts[] | select(.name == "mcp_config") | .required == false and .exists == false)
+  ' "${out}"
+
+  run main "${args[@]}" --components wazuh,mcp
+  assert_failure 1
+  jq -e '
+    (.components | map(.name)) == ["wazuh","mcp"]
+    and (.artifacts[] | select(.name == "mcp_config") | .required == true and .status == "missing")
+  ' "${out}"
+}
+
 @test "health_overall_status: running verify-fail component is unhealthy" {
   local comps arts
   comps='[{"observed_status":"unhealthy"}]'

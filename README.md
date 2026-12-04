@@ -118,7 +118,7 @@ Read the generated credentials from the installer's private secrets directory, `
 
 For a shared team endpoint, include `mcp` in the component list, for example `--components wazuh,thehive-cortex,misp,mcp`. The MCP LXC binds to loopback by default. Set `--mcp-bind-host` to an address reachable by your team and use the SSE URLs and bearer tokens from `mcp-clients.json` in your clients. The installer pins the hosted server revisions in the [MCP server registry](scripts/components/mcp/servers.lib.sh).
 
-Zeek and Suricata MCP servers need filesystem access to the logs. Run them in the `zeek-suricata` container or on a host with those log paths available. The shared MCP LXC reports those integrations as `degraded` when it cannot read the logs.
+Zeek and Suricata MCP servers need filesystem access to the logs. Run them in the `zeek-suricata` container or on a host with those log paths available. The shared MCP LXC reports those integrations as `skipped` when it cannot read the logs.
 
 The optional MCP LXC serves these seven repositories by default.
 

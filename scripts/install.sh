@@ -1238,7 +1238,8 @@ main() (
   # Emit results
   SOC_WARNINGS_JSON="$(warnings_json)" \
     emit_final_json "${OPT_JSON_OUT}" "${OPT_INCLUDE_SECRETS_JSON}" \
-      "$(jq -nc '$ARGS.positional' --args "${SOC_RUN_INTEGRATIONS[@]}")"
+      "$(jq -nc '$ARGS.positional' --args "${SOC_RUN_INTEGRATIONS[@]}")" \
+      "$(jq -c '.components' <<< "${manifest}")"
   msg_ok "result JSON written to ${OPT_JSON_OUT}"
 
   if selection_has mcp "${components_arr[@]}"; then
