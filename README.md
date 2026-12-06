@@ -138,6 +138,38 @@ Set `SOC_MCP_EXTRA_SERVERS=1` in the installer environment to opt in to the arch
 
 Use a dedicated lab host for live installs. Keep the generated credentials and token-bearing MCP configuration out of shared logs and version control. Run integration tests only on a dedicated test host, where their teardown can remove test containers. For vulnerability reporting, see the [security policy](SECURITY.md).
 
+## Why not Security Onion, DetectionLab, or manual LXC builds?
+
+| Stack | Target platform | Included stack | AI / MCP integration |
+| --- | --- | --- | --- |
+| **soc-stack** | Single Proxmox VE host (unprivileged LXCs) | Wazuh, TheHive, Cortex, MISP, Zeek, Suricata, pre-wired | Ships 7 default MCP servers wired to the stack |
+| Security Onion | Dedicated VM or bare metal | Elastic, Suricata, Zeek, Playbook, Strelka | Manual add-ons |
+| DetectionLab | Vagrant / Packer VMs | Windows AD domain + Splunk + Zeek + osquery | None |
+| Hand-built LXCs | Proxmox VE | Custom per builder | Days of manual API key wiring |
+
+Use Security Onion when you want a monolithic enterprise NSM appliance in one VM. Use `soc-stack` when you already run Proxmox VE and want separate, inspectable LXC containers for Wazuh, TheHive, Cortex, MISP, Zeek, and Suricata wired together with MCP servers in one non-interactive run.
+
+## FAQ
+
+**How much RAM and disk does a Proxmox host need for `soc-stack`?**
+Plan for a multi-container Proxmox host with enough headroom for Wazuh Indexer, TheHive, MISP, and sensors (see the sizing presets in the installer configuration above).
+
+**Does `soc-stack` expose services to the public internet?**
+No. Containers deploy on your private Proxmox bridge with generated local credentials written to `/root/soc-stack.json`.
+
+**Can I query the deployed stack from Claude Code, Cursor, or Codex?**
+Yes. The installer generates an MCP client configuration file pointing at the deployed Wazuh, MISP, Suricata, Zeek, TheHive, Cortex, and MITRE MCP servers.
+
+## Part of Lidless Labs
+
+`soc-stack` is the flagship lab of [Lidless Labs](https://lidless.dev) ([GitHub](https://github.com/lidless-labs)). Individual tools bundled or paired with the stack:
+
+- [wazuh-mcp](https://github.com/lidless-labs/wazuh-mcp) - read-only Wazuh SIEM/XDR alerts, agents, and CVE queries over MCP
+- [thehive-mcp](https://github.com/lidless-labs/thehive-mcp) - TheHive 5 case management and alert triage over MCP
+- [cortex-mcp](https://github.com/lidless-labs/cortex-mcp) - Cortex observable enrichment and confirm-gated responders over MCP
+- [misp-mcp](https://github.com/lidless-labs/misp-mcp) - MISP threat intelligence search and IOC correlation over MCP
+- [vervet](https://github.com/lidless-labs/vervet) - Zeek and Suricata threat hunting with explainable per-host risk scoring
+
 ## Development
 
 Run the local CI checks from the repository root:
