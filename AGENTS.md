@@ -35,6 +35,8 @@ Report actual command output, not expectations. If anything fails, quote the fai
 - Shared bash modules live in `scripts/lib/` (logging, secrets, json-out, idempotency, network, manifest, preflight, lxc). When changing one, run its unit tests in isolation: `tests/vendor/bats-core/bin/bats tests/unit/test_<module>.bats`.
 - Each component is a folder under `scripts/components/<name>/` with a fixed interface: `manifest.jsonc`, `lxc-spec.sh`, `deploy.sh`, `verify.sh`, `integrate.sh`, `destroy.sh`. The orchestrator only talks through this interface. To add a component, add a folder with all six files; do not add component special cases to the orchestrator. Contract docs: `docs/adding-a-component.md`; design spec: `docs/design/specs/`.
 
+For build, test, layout, and safety context, see [Worker context](docs/agent-context.md).
+
 ## Working Rules
 - Adding or changing a prompt in the installer: the installer auto-enables non-interactive mode when stdin is unavailable or piped, so every prompt must have a flag and a default. A local TTY run without `--components`/`--manifest` opens an interactive picker; preserve both paths.
 - Changing deploy or recovery logic: re-running a failed install is the supported recovery path. Verify your change keeps reruns safe (state-file skip, `--force` redeploy, exit 4 on integration failure).
